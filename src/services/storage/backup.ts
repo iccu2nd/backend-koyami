@@ -129,15 +129,6 @@ export class BackupService {
     return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   }
 
-  pathOf(name: string): string {
-    if (!isBackupName(name)) throw new AppError(400, 'BAD_REQUEST', 'Nama backup tidak valid')
-    return join(this.cfg.dir, name)
-  }
-
-  openStream(name: string): Readable {
-    return createReadStream(this.pathOf(name))
-  }
-
   private async *lines(client: PoolClient, counts: Record<string, number>): AsyncGenerator<string> {
     const schema = await client.query<{ name: string | null }>('SELECT max(name) AS name FROM schema_migrations')
     yield `${JSON.stringify({ _: FORMAT, v: 1, createdAt: new Date().toISOString(), schema: schema.rows[0]?.name ?? null, tables: BACKUP_TABLES.map(t => t.name) })}\n`

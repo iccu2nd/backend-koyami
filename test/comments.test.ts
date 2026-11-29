@@ -297,3 +297,25 @@ test('XpService.streak membaca read_days milik pengguna', async () => {
   assert.deepEqual(await svc.streak(9, Date.parse('2026-11-25T02:00:00Z')), { current: 2, readToday: false })
   assert.deepEqual(args, [9])
 })
+
+test('komentar: balasan memicu push ke yang dibalas, bukan ke diri sendiri; lapor sekali per pelapor', async () => {
+  const pool = fakePool()
+  ;(pool as any).query = ((orig: any) => async (sql: string, p: any[] = []) => {
+    if (sql.startsWith('SELECT 1 FROM comments')) return { rowCount: pool.rows.filter(c => c.id === p[0]).length, rows: [] }
+    if (sql.startsWith('INSERT INTO comment_reports')) { reports.add(`${p[0]}:${p[1]}`); return { rows: [] } }
+    return orig(sql, p)
+  })(pool.query.bind(pool))
+  const reports = new Set<string>()
+  const sent: { to: number; name: string; commentId: number }[] = []
+  const push = { async commentReply(to: number, name: string, _b: string, _t: string, commentId: number) { sent.push({ to, name, commentId }); return true } }
+  const svc = new CommentService(pool as never, undefined, [], push)
+  const top = await svc.add(1, 's:lumos:a', 'komentar budi')
+  const reply = await svc.add(2, 's:lumos:a', 'balasan andi', top.id)
+  await svc.add(1, 's:lumos:a', 'membalas diri sendiri', top.id)
+  await new Promise(r => setTimeout(r, 10))
+  assert.deepEqual(sent, [{ to: 1, name: 'Andi S', commentId: reply.id }])
+  await svc.report(2, top.id)
+  await svc.report(2, top.id)
+  assert.deepEqual([...reports], [`${top.id}:2`])
+  await assert.rejects(svc.report(2, 9999), /tidak ditemukan/)
+})

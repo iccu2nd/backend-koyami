@@ -240,16 +240,6 @@ export const adminRoutes: FastifyPluginAsync<{
     }
   )
 
-  app.get<{ Params: { id: number } }>(
-    '/admin/users/:id',
-    { onRequest: guard, config: strict, schema: { hide: true, params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } }, required: ['id'] } } },
-    async req => {
-      const row = await store.adminGetUser(req.params.id, ownerEmails)
-      if (!row) throw new NotFoundError('User tidak ditemukan')
-      return { data: row }
-    }
-  )
-
   /** Moderasi: centang verified, Premium Member, blokir/buka blokir, bisukan/buka bisu, reset nama/bio. Balasan = user terbaru. */
   app.patch<{
     Params: { id: number }

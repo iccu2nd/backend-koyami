@@ -195,9 +195,7 @@ describe('BackupService', () => {
     }
   })
 
-  it('menolak nama berkas yang berbahaya', () => {
-    const svc = new BackupService(poolOf(new FakeClient()), { dir: '/tmp/x', keepDaily: 1, keepWeekly: 1 })
-    assert.throws(() => svc.pathOf('../../etc/passwd'))
+  it('daftar tabel backup memuat pustaka pengguna', () => {
     assert.ok(BACKUP_TABLES.some(t => t.name === 'user_library'))
   })
 })

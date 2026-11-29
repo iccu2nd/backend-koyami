@@ -5,7 +5,6 @@ import type { Cache, CacheState } from '../core/cache.js'
 import { NotFoundError, TimeoutError, UnavailableError, UpstreamError, ValidationError, normalizeError } from '../core/errors.js'
 import type {
   ChapterContent,
-  ChapterSummary,
   DataSource,
   DbPage,
   GenreFilters,
@@ -624,11 +623,6 @@ export class ScraperService {
       } catch {}
     }
     throw failure
-  }
-
-  async chapters(id: string, refresh = false): Promise<{ data: ChapterSummary[]; meta: ItemMeta }> {
-    const { data, meta } = await this.detail(id, refresh)
-    return { data: data.chapters, meta }
   }
 
   async chapter(id: string, refresh = false): Promise<{ data: ChapterContent; meta: ItemMeta }> {

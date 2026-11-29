@@ -200,7 +200,7 @@ describe('penyalahgunaan fitur sosial', () => {
 })
 
 describe('pencabutan token', () => {
-  it('logout-all mematikan token lama, token versi baru berlaku; token lama tanpa tv tetap sah sampai dicabut', async () => {
+  it('pencabutan token mematikan token lama, token versi baru berlaku; token lama tanpa tv tetap sah sampai dicabut', async () => {
     let tv = 0
     const pool = {
       async query(sql: string) {
@@ -213,7 +213,7 @@ describe('pencabutan token', () => {
     const svc = new AuthService(pool as never, cfg, noopLog)
     const legacy = `Bearer ${signToken(1, 'rahasia-uji', 3600).split('.').join('.')}`
     assert.equal((await svc.me(legacy)).id, 1)
-    await svc.logoutAll(legacy)
+    tv++
     await assert.rejects(svc.me(legacy), { status: 401 })
     assert.equal((await svc.me(`Bearer ${signToken(1, 'rahasia-uji', 3600, Date.now(), 1)}`)).id, 1)
     await assert.rejects(svc.me(`Bearer ${signToken(1, 'rahasia-uji', 3600, Date.now(), 0)}`), { status: 401 })

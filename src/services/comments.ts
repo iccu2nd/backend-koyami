@@ -4,6 +4,7 @@ import { AppError, NotFoundError, ValidationError } from '../core/errors.js'
 import { isPremiumSql } from '../core/premium.js'
 import { levelFor } from '../core/xp.js'
 import { withTopRank, type XpService } from './xp.js'
+import { originsFor, type CommentOrigin } from './origins.js'
 
 interface CommentItem {
   id: number
@@ -53,6 +54,8 @@ const select = (viewer: string) => `SELECT c.id, c.target, c.body, c.created_at,
 /** Komentar milik sendiri: sama seperti CommentItem + `target` (s:… / c:…) supaya app tahu di mana komentar itu ditulis. */
 interface MyCommentItem extends CommentItem {
   target: string
+  /** judul/cover seri (+ nomor chapter) dari DB lokal; kosong bila seri belum pernah disimpan -> app mencari sendiri */
+  origin?: CommentOrigin
 }
 
 const clampLimit = (limit: number) => Math.min(Math.max(Math.floor(limit) || 20, 1), 50)
@@ -61,6 +64,11 @@ interface VoteResult {
   likes: number
   dislikes: number
   myVote: number
+}
+
+/** Pengirim push untuk balasan komentar (diimplementasi PushService). */
+export interface CommentReplyNotifier {
+  commentReply(userId: number, fromName: string, body: string, target: string, commentId: number): Promise<boolean>
 }
 
 /** Batas kiriman per akun: mencegah banjir komentar walau IP berganti-ganti (rate limit per IP saja tidak cukup). */
@@ -74,7 +82,8 @@ export class CommentService {
   constructor(
     private readonly pool: Pool,
     private readonly xp?: XpService,
-    private readonly ownerEmails: string[] = []
+    private readonly ownerEmails: string[] = [],
+    private readonly push?: CommentReplyNotifier
   ) {}
 
   private item(r: any): CommentItem {
@@ -113,11 +122,13 @@ export class CommentService {
     if (Number(recent.rows[0]?.n ?? 0) >= MAX_COMMENTS_PER_MINUTE) throw new AppError(429, 'RATE_LIMITED', 'Terlalu cepat, tunggu sebentar sebelum berkomentar lagi')
     let parentId: number | null = null
     let replyToUser: number | null = null
+    let repliedAuthor: number | null = null
     if (replyToId != null) {
       const { rows: pr } = await this.pool.query('SELECT id, target, parent_id, user_id FROM comments WHERE id = $1', [replyToId])
       const p = pr[0]
       if (!p) throw new NotFoundError('Komentar yang dibalas tidak ditemukan')
       if (p.target !== t) throw new ValidationError('Balasan harus di halaman yang sama')
+      repliedAuthor = Number(p.user_id)
       if (p.parent_id == null) parentId = Number(p.id)
       else {
         parentId = Number(p.parent_id)
@@ -127,7 +138,30 @@ export class CommentService {
     const { rows } = await this.pool.query('INSERT INTO comments (target, user_id, body, parent_id, reply_to_user_id) VALUES ($1, $2, $3, $4, $5) RETURNING id', [t, userId, text, parentId, replyToUser])
     await this.xp?.award(userId, 'comment', String(rows[0].id)).catch(() => 0)
     const full = await this.pool.query(`${select('$2')} WHERE c.id = $1`, [rows[0].id, userId])
-    return (await withTopRank(this.xp, [this.item(full.rows[0])]))[0]
+    const item = (await withTopRank(this.xp, [this.item(full.rows[0])]))[0]
+    if (this.push && repliedAuthor != null) void this.notifyReply(item, t, userId, repliedAuthor, parentId, replyToUser)
+    return item
+  }
+
+  /** Push ke penulis komentar yang dibalas, dan ke pemilik komentar teratas bila yang dibalas sebuah balasan (sama seperti tab Aktivitas). Gagal kirim tak boleh menggagalkan komentar. */
+  private async notifyReply(item: CommentItem, target: string, from: number, repliedAuthor: number, parentId: number | null, replyToUser: number | null): Promise<void> {
+    try {
+      const to = new Set<number>([repliedAuthor])
+      if (parentId != null && replyToUser != null) {
+        const { rows } = await this.pool.query('SELECT user_id FROM comments WHERE id = $1', [parentId])
+        if (rows[0]) to.add(Number(rows[0].user_id))
+      }
+      to.delete(from)
+      const name = item.user.displayName || item.user.username
+      await Promise.all([...to].map(uid => this.push!.commentReply(uid, name, item.body, target, item.id).catch(() => false)))
+    } catch {}
+  }
+
+  /** Laporan komentar oleh pengguna; satu laporan per pelapor per komentar, ikut terhapus bersama komentarnya. */
+  async report(userId: number, id: number): Promise<void> {
+    const found = await this.pool.query('SELECT 1 FROM comments WHERE id = $1', [id])
+    if (!found.rowCount) throw new NotFoundError('Komentar tidak ditemukan')
+    await this.pool.query('INSERT INTO comment_reports (comment_id, reporter_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [id, userId])
   }
 
   /** Like (1), dislike (-1), atau batalkan (0). Penulis dapat XP kecil saat disukai orang lain. */
@@ -150,7 +184,10 @@ export class CommentService {
       this.pool.query(`${select('$4')} WHERE c.user_id = $1 AND ($2::bigint IS NULL OR c.id < $2) ORDER BY c.id DESC LIMIT $3`, [userId, before ?? null, n + 1, viewer]),
       this.pool.query('SELECT count(*)::int AS n FROM comments WHERE user_id = $1', [userId])
     ])
-    return { total: total.rows[0]?.n ?? 0, hasMore: items.rows.length > n, items: await withTopRank(this.xp, items.rows.slice(0, n).map(r => ({ ...this.item(r), target: String(r.target) }))) }
+    const page = items.rows.slice(0, n).map(r => ({ ...this.item(r), target: String(r.target) }) as MyCommentItem)
+    const origins = await originsFor(this.pool, page.map(i => i.target))
+    for (const it of page) { const o = origins.get(it.target); if (o) it.origin = o }
+    return { total: total.rows[0]?.n ?? 0, hasMore: items.rows.length > n, items: await withTopRank(this.xp, page) }
   }
 
   /** Hanya penulis yang bisa menghapus komentarnya (balasan & suara ikut terhapus). */

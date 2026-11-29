@@ -40,12 +40,6 @@ export const authRoutes: FastifyPluginAsync<{ auth: AuthService; storage?: Stora
     return { data: await auth.setAvatar(user.id, body) }
   })
 
-  app.post('/auth/logout-all', { schema: { tags: ['auth'], summary: 'Keluar dari semua perangkat (cabut semua token)' }, config: limit(5) }, async (req, reply) => {
-    await auth.logoutAll(req.headers.authorization)
-    reply200(reply)
-    return { data: { ok: true } }
-  })
-
   app.delete('/auth/me/avatar', { schema: { tags: ['auth'], summary: 'Hapus foto profil' }, config: limit(10) }, async (req, reply) => {
     const user = await auth.me(req.headers.authorization)
     reply200(reply)

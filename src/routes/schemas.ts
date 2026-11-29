@@ -92,7 +92,6 @@ export const envelope = (data: object, meta?: object) => ({
 export const R = {
   list: { 200: envelope({ type: 'array', items: seriesSummary }, listMeta) },
   detail: { 200: envelope(seriesDetail, itemMeta) },
-  chapters: { 200: envelope({ type: 'array', items: chapterSummary }, itemMeta) },
   chapter: { 200: envelope(chapterContent, itemMeta) }
 }
 

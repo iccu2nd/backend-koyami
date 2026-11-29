@@ -1,4 +1,5 @@
 import type { Pool } from 'pg'
+import { originsFor, type CommentOrigin } from './origins.js'
 
 interface NotificationItem {
   /** unik per kejadian: `r<id balasan>` atau `l<id komentar>:<id penyuka>` */
@@ -17,6 +18,8 @@ interface NotificationItem {
   /** reply: isi balasan; like: isi komentar kita yang disukai (dipotong) */
   text: string
   actor: { id: number; username: string; displayName: string; avatarV: number }
+  /** judul/cover seri (+ chapter) tempat komentar berada; kosong bila belum ada di DB lokal */
+  origin?: CommentOrigin
 }
 
 interface UnreadCount {
@@ -76,6 +79,7 @@ export class NotificationService {
       seen = r.rows[0] ? new Date(r.rows[0].notif_seen_at).getTime() : 0
       infoSeen = r.rows[0] ? new Date(r.rows[0].info_seen_at).getTime() : 0
     }
+    const origins = await originsFor(this.pool, rows.map(r => String(r.target)))
     return {
       seenAt: seen,
       infoSeenAt: infoSeen,
@@ -90,7 +94,8 @@ export class NotificationService {
           commentId: Number(r.cid),
           parentId: r.pid == null ? null : Number(r.pid),
           text: snip(r.text),
-          actor: { id: Number(r.uid), username: r.username, displayName: r.display_name ?? '', avatarV: Number(r.avatar_v ?? 0) }
+          actor: { id: Number(r.uid), username: r.username, displayName: r.display_name ?? '', avatarV: Number(r.avatar_v ?? 0) },
+          origin: origins.get(String(r.target))
         } as NotificationItem
       })
     }

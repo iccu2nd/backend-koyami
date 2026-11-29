@@ -5,7 +5,7 @@ import { levelFor } from '../core/xp.js'
 import { withTopRank, type XpService } from './xp.js'
 
 /** Jumlah pesan yang disimpan & dikirim ke app. Yang lebih lama dihapus otomatis tiap ada pesan baru. */
-export const CHAT_KEEP = 50
+export const CHAT_KEEP = 200
 export const MAX_CHAT = 500
 /** Maks. pesan per akun dalam 10 detik (rate limit per IP saja tidak cukup bila IP berganti-ganti / banyak user satu IP). */
 const BURST = 5
@@ -113,6 +113,13 @@ export class ChatService {
       void this.push?.chatReply(reply.userId, item.user.displayName || item.user.username, item.body, item.id).catch(() => {})
     }
     return item
+  }
+
+  /** Laporan pesan oleh pengguna; satu laporan per pelapor per pesan, ikut terhapus bersama pesannya. */
+  async report(userId: number, id: number): Promise<void> {
+    const found = await this.pool.query('SELECT 1 FROM chat_messages WHERE id = $1', [id])
+    if (!found.rowCount) throw new NotFoundError('Pesan tidak ditemukan')
+    await this.pool.query('INSERT INTO chat_reports (message_id, reporter_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [id, userId])
   }
 
   /** Hapus pesan sendiri; owner boleh menghapus pesan siapa pun. */

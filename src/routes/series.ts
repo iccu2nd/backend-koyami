@@ -31,15 +31,6 @@ export const seriesRoutes: FastifyPluginAsync<{ svc: ScraperService; auth: AuthS
   )
 
   app.get<{ Params: { id: string } }>(
-    '/series/:id/chapters',
-    { schema: { tags: ['series'], summary: 'Daftar chapter (terbaru -> terlama)', params: seriesId, response: R.chapters } },
-    async (req, reply) => {
-      const refresh = wantsRefresh(req.query)
-      return reply.headers(refresh ? NO_STORE : publicCache(300, 60)).send(await svc.chapters(req.params.id, refresh))
-    }
-  )
-
-  app.get<{ Params: { id: string } }>(
     '/chapters/:id',
     {
       schema: {

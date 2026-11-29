@@ -133,6 +133,24 @@ export class PushService {
     return true
   }
 
+  /**
+   * Beri tahu penulis komentar bahwa ada yang membalasnya. Data-only ke topic pribadi `u_<id>`; teks notifikasi dirangkai di app.
+   * Mengembalikan false bila push belum siap / dimatikan, melempar bila kirim gagal.
+   */
+  async commentReply(userId: number, fromName: string, body: string, target: string, commentId: number): Promise<boolean> {
+    if (!this.configured) return false
+    const st = await this.settings()
+    if (!st.enabled) return false
+    const m = await this.init()
+    if (!m) return false
+    await m.send({
+      topic: `u_${userId}`,
+      data: { type: 'commentreply', name: fromName.slice(0, 40), body: body.replace(/\s+/g, ' ').slice(0, 120), target, commentId: String(commentId) },
+      android: { priority: 'high', ttl: 24 * 3600 * 1000 }
+    })
+    return true
+  }
+
   /** Kirim notifikasi manual ke semua perangkat. Melempar Error berpesan jelas bila push belum siap / dimatikan. */
   async broadcast(p: { title: string; body: string; seriesId?: string | null }): Promise<void> {
     if (!this.configured) throw new Error('FIREBASE_SERVICE_ACCOUNT belum diisi di server')

@@ -171,12 +171,6 @@ export class AuthService {
     return toUser(rows[0], this.cfg.ownerEmails)
   }
 
-  /** Cabut semua token akun ini (semua perangkat, termasuk yang sedang dipakai). */
-  async logoutAll(authorization: string | undefined): Promise<void> {
-    const u = await this.me(authorization)
-    await this.pool.query('UPDATE users SET token_version = token_version + 1 WHERE id = $1', [u.id])
-  }
-
   /** Sama seperti me(), tapi 403 jika bukan owner (email di OWNER_EMAILS). */
   async requireOwner(authorization: string | undefined): Promise<AuthUser> {
     const u = await this.me(authorization)

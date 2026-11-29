@@ -9,7 +9,7 @@ export const chatRoutes: FastifyPluginAsync<{ auth: AuthService; chat: ChatServi
   app.get(
     '/chat',
     {
-      schema: { tags: ['chat'], summary: 'Global Chat: 50 pesan terakhir (lama → baru). Publik — tamu boleh membaca.' },
+      schema: { tags: ['chat'], summary: 'Global Chat: 200 pesan terakhir (lama → baru). Publik — tamu boleh membaca.' },
       // app memanggil tiap ±4 dtk saat tab Chat terbuka (≈15/menit); batas longgar karena banyak pengguna bisa satu IP (NAT seluler)
       config: limit(240)
     },
@@ -22,7 +22,7 @@ export const chatRoutes: FastifyPluginAsync<{ auth: AuthService; chat: ChatServi
   app.post(
     '/chat',
     {
-      schema: { tags: ['chat'], summary: 'Kirim pesan ke Global Chat (1–500 karakter; `replyTo` = id pesan yang dibalas, opsional) — wajib login. Pesan lama di luar 50 terakhir dihapus otomatis.', body: { type: 'object', required: ['body'], properties: { body: { type: 'string', maxLength: 2000 }, replyTo: { type: 'integer', minimum: 1, nullable: true } } } },
+      schema: { tags: ['chat'], summary: 'Kirim pesan ke Global Chat (1–500 karakter; `replyTo` = id pesan yang dibalas, opsional) — wajib login. Pesan lama di luar 200 terakhir dihapus otomatis.', body: { type: 'object', required: ['body'], properties: { body: { type: 'string', maxLength: 2000 }, replyTo: { type: 'integer', minimum: 1, nullable: true } } } },
       config: limit(40)
     },
     async (req, reply) => {
@@ -31,6 +31,17 @@ export const chatRoutes: FastifyPluginAsync<{ auth: AuthService; chat: ChatServi
       void reply.header('cache-control', 'no-store')
       const b = req.body as { body: string; replyTo?: number | null }
       return { data: await chat.add(user.id, b.body, b.replyTo) }
+    }
+  )
+
+  app.post(
+    '/chat/:id/report',
+    { schema: { tags: ['chat'], summary: 'Laporkan pesan orang lain — wajib login', params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } } } }, config: limit(20) },
+    async (req, reply) => {
+      const user = await auth.me(req.headers.authorization)
+      await chat.report(user.id, (req.params as { id: number }).id)
+      void reply.header('cache-control', 'no-store')
+      return { data: { ok: true } }
     }
   )
 

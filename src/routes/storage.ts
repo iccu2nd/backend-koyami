@@ -1,8 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify'
-import { AppError, UnauthorizedError, ValidationError } from '../core/errors.js'
+import { UnauthorizedError } from '../core/errors.js'
 import type { AuthService } from '../services/auth.js'
 import type { StorageManager } from '../services/storage/manager.js'
-import { isBackupName } from '../services/storage/backup.js'
 import { tokenMatches } from './announcements.js'
 
 const strict = { rateLimit: { max: 30, timeWindow: '1 minute' } }
@@ -47,27 +46,8 @@ export const storageRoutes: FastifyPluginAsync<{
     async req => ({ data: await storage.maintain(req.body?.mode ?? 'auto') })
   )
 
-  app.get('/admin/storage/backups', { onRequest: guard, config: strict, schema: { hide: true } }, async () => ({
-    data: { items: await storage.backups.list() }
-  }))
-
   app.post('/admin/storage/backups', { onRequest: guard, config: heavy, schema: { hide: true } }, async (_req, reply) =>
     reply.code(201).send({ data: await storage.backup() })
-  )
-
-  app.get<{ Params: { name: string } }>(
-    '/admin/storage/backups/:name',
-    { onRequest: guard, config: heavy, schema: { hide: true, params: { type: 'object', properties: { name: { type: 'string', maxLength: 80 } }, required: ['name'] } } },
-    async (req, reply) => {
-      if (!isBackupName(req.params.name)) throw new ValidationError('Nama backup tidak valid')
-      const exists = (await storage.backups.list()).some(b => b.name === req.params.name)
-      if (!exists) throw new AppError(404, 'NOT_FOUND', 'Backup tidak ditemukan')
-      return reply
-        .header('content-type', 'application/gzip')
-        .header('content-disposition', `attachment; filename="${req.params.name}"`)
-        .header('cache-control', 'no-store')
-        .send(storage.backups.openStream(req.params.name))
-    }
   )
 
   app.get('/admin/storage/export', { onRequest: guard, config: heavy, schema: { hide: true } }, async (_req, reply) => {

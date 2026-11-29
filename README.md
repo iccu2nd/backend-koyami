@@ -16,7 +16,7 @@ npm install && npm run build && npm start
 
 Push realtime (opsional): isi `FIREBASE_SERVICE_ACCOUNT` dengan JSON service account Firebase (mentah atau base64). Tiap chapter baru dikirim sebagai pesan data FCM ke topic `s_<sha1(seriesId)[0..24]>`; aplikasi subscribe otomatis untuk komik di bookmark. Kosong = push nonaktif.
 
-Migration berjalan otomatis saat start (`npm run migrate` untuk manual). Env wajib: `DATABASE_URL`, `REDIS_URL` (di compose diisi otomatis), `JWT_SECRET` (produksi). `/docs` (Swagger) mati di produksi (`NODE_ENV=production`); aktifkan dengan `ENABLE_DOCS=1`. `POST /auth/logout-all` mencabut semua token akun. Opsional `TRUST_PROXY` (jumlah reverse proxy tepercaya, default `1`; jangan dikosongkan ke `true`). Pengaturan lain (TTL, rate limit, warmer) ada di `src/config.ts`.
+Migration berjalan otomatis saat start (`npm run migrate` untuk manual). Env wajib: `DATABASE_URL`, `REDIS_URL` (di compose diisi otomatis), `JWT_SECRET` (produksi). `/docs` (Swagger) mati di produksi (`NODE_ENV=production`); aktifkan dengan `ENABLE_DOCS=1`. Opsional `TRUST_PROXY` (jumlah reverse proxy tepercaya, default `1`; jangan dikosongkan ke `true`). Pengaturan lain (TTL, rate limit, warmer) ada di `src/config.ts`.
 
 | Perintah | Fungsi |
 |---|---|
@@ -39,7 +39,7 @@ Migration berjalan otomatis saat start (`npm run migrate` untuk manual). Env waj
 | `GET /popular?days=7&page&limit` | populer = paling banyak dibuka lewat API ini |
 | `GET /recommended` | rating tertinggi, lalu terbaru |
 | `GET /genres`, `GET /genres/:slug/series?sort&type&status` | genre & seri per genre (`sort`: latest/popular/rating/az) |
-| `GET /series/:id`, `/series/:id/chapters` | detail + chapter |
+| `GET /series/:id` | detail + chapter |
 | `GET /chapters/:id` | gambar chapter + `imageHeaders` (referer wajib untuk provider tertentu) |
 | `GET /announcements` | pengumuman aktif (maks. 5) |
 | `GET /providers`, `GET /health` | status provider/breaker, cek PostgreSQL & Redis |
@@ -50,8 +50,8 @@ Id unified: `<provider>:<id asli>` (`shinigami:<uuid>`, `lumos:<slug>`; `kiryuu:
 - **Login:** hanya Google (`POST /auth/google`, `GET /auth/me`, `GET /auth/config`); tanpa login = pengunjung (data hanya di perangkat). JWT HS256 90 hari. Isi `GOOGLE_CLIENT_ID` (client type *Web*; buat juga client *Android* untuk `id.koyami.app` + SHA-1 keystore rilis yang tetap).
 - **Profil:** `PATCH /auth/me` (`displayName` ≤30, `username` sekali per 7 hari → `429 USERNAME_COOLDOWN`, `bio` ≤150 & 3 baris); avatar JPEG ≤300 KB lewat `PUT/DELETE /auth/me/avatar`, publik `GET /users/:id/avatar?v=`; profil publik `GET /users/:id`; hapus akun `DELETE /auth/me?confirm=HAPUS`.
 - **XP & level:** aturan di `src/core/xp.ts` (baca +10, komentar +5, pustaka +3, buka harian +5, disukai +1; batas harian WIB). App melapor `POST /xp/event {type: read|bookmark|daily, ref}`; peringkat mingguan `GET /xp/leaderboard`. **Streak membaca:** hari WIB tempat pengguna membaca ≥1 chapter dicatat di `read_days` (migrasi 030); `POST /xp/event` dan `GET /xp/streak` mengembalikan `{current, readToday}` (streak masih hidup bila kemarin membaca dan hari ini belum).
-- **Komentar:** `GET/POST /comments` (target `s:<id seri>` / `c:<id chapter>`, ≤1000 karakter, 10/menit per IP), balasan 1 tingkat, vote `PUT /comments/:id/vote`, riwayat `GET /comments/mine`.
-- **Global Chat:** `GET /chat` (publik, 50 pesan terakhir lama→baru), `POST /chat` (login, 1–500 karakter; `replyTo` opsional = id pesan yang dibalas, kutipan disimpan di kolom `reply_*` lewat migrasi `032_chat_reply.sql`), `DELETE /chat/:id` (milik sendiri; owner bebas). Tabel `chat_messages` otomatis dipangkas ke 50 baris tiap ada pesan baru (migrasi `031_chat.sql`).
+- **Komentar:** `GET/POST /comments` (target `s:<id seri>` / `c:<id chapter>`, ≤1000 karakter, 10/menit per IP), balasan 1 tingkat, vote `PUT /comments/:id/vote`, riwayat `GET /comments/mine`, lapor `POST /comments/:id/report` (login; satu laporan per pelapor, tabel `comment_reports` migrasi `044`, ikut terhapus bersama komentarnya). Balasan komentar dan balasan chat dikirim sebagai push data-only (`commentreply` / `chatreply`) ke topic pribadi `u_<id>`.
+- **Global Chat:** `GET /chat` (publik, 200 pesan terakhir lama→baru), `POST /chat` (login, 1–500 karakter; `replyTo` opsional = id pesan yang dibalas, kutipan disimpan di kolom `reply_*` lewat migrasi `032_chat_reply.sql`), `POST /chat/:id/report` (login; satu laporan per pelapor, tersimpan di `chat_reports` migrasi `043`, ikut terhapus bersama pesannya), `DELETE /chat/:id` (milik sendiri; owner bebas). Tabel `chat_messages` otomatis dipangkas ke 200 baris tiap ada pesan baru (migrasi `031_chat.sql`).
 - **Riwayat baca & pustaka:** `PUT /reading`, `GET /users/:id/reading`, `POST /library/sync` (maks. 1500 seri/akun).
 - **Notifikasi:** `GET /notifications/unread` → `{ count, notif, info }`, `POST /notifications/read?kind=notif|info|all`.
 - **Verified:** email di `OWNER_EMAILS` otomatis verified + akses admin saat masuk Google.
@@ -101,7 +101,7 @@ Pemantauan: pemeriksaan tiap menit, level + ramalan waktu menuju kritis (sampel 
 | `GET /v1/admin/storage` | pemakaian, level, kebijakan aktif, tabel terbesar, indeks terbesar, pemakaian blob, ramalan, daftar backup |
 | `GET /v1/admin/storage/events` | riwayat level, pembersihan, backup |
 | `POST /v1/admin/storage/maintain` `{mode: "auto"\|"aggressive"\|"compact"}` | jalankan pembersihan sekarang; `compact` = pembersihan + bangun ulang indeks (mengecilkan file) |
-| `POST /v1/admin/storage/backups`, `GET /v1/admin/storage/backups[/:nama]` | buat, daftar, unduh backup |
+| `POST /v1/admin/storage/backups` | buat backup sekarang |
 | `GET /v1/admin/storage/export` | backup langsung diunduh (juga untuk serverless) |
 | `GET /v1/internal/storage/cron` | cron Vercel (header `Authorization: Bearer $CRON_SECRET`) |
 | `GET /v1/internal/champions/cron` | cron Vercel mingguan (Senin 00.05 WIB), header sama: membekukan Top 3 minggu lalu + kirim push juara |
