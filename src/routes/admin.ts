@@ -417,6 +417,45 @@ export const adminRoutes: FastifyPluginAsync<{
     }
   )
 
+  // ---- laporan user (komentar & chat) ----
+  app.get<{ Querystring: { kind?: 'comment' | 'chat'; page?: number; limit?: number } }>(
+    '/admin/reports',
+    {
+      onRequest: guard,
+      config: strict,
+      schema: {
+        hide: true,
+        querystring: {
+          type: 'object',
+          properties: {
+            kind: { type: 'string', enum: ['comment', 'chat'], default: 'comment' },
+            page: { type: 'integer', minimum: 1, default: 1 },
+            limit: { type: 'integer', minimum: 1, maximum: 100, default: 30 }
+          }
+        }
+      }
+    },
+    async req => {
+      const page = req.query.page ?? 1
+      const limit = req.query.limit ?? 30
+      const data = await store.adminListReports(req.query.kind ?? 'comment', { limit, offset: (page - 1) * limit })
+      return { data: { ...data, page, limit, hasMore: data.total > page * limit } }
+    }
+  )
+
+  app.delete<{ Params: { kind: 'comment' | 'chat'; id: number } }>(
+    '/admin/reports/:kind/:id',
+    {
+      onRequest: guard,
+      config: strict,
+      schema: { hide: true, params: { type: 'object', required: ['kind', 'id'], properties: { kind: { type: 'string', enum: ['comment', 'chat'] }, id: { type: 'integer', minimum: 1 } } } }
+    },
+    async req => {
+      await store.adminDismissReports(req.params.kind, req.params.id)
+      return { data: { ok: true } }
+    }
+  )
+
   // ---- push notification ----
   app.get('/admin/push', { onRequest: guard, config: strict, schema: { hide: true } }, async () => ({
     data: { configured: push.configured, settings: await store.pushSettings(), log: await store.pushLog(30) }
