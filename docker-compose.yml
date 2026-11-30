@@ -13,6 +13,7 @@ services:
       DATABASE_URL: postgres://scraper:${POSTGRES_PASSWORD:?isi POSTGRES_PASSWORD di .env}@postgres:5432/scraper
       REDIS_URL: redis://redis:6379
       BACKUP_DIR: /app/backups
+      LUVYAA_SOLVER_URL: ${LUVYAA_SOLVER_URL:-http://flaresolverr:8191}
     ports: ["${PORT:-3000}:3000"]
     volumes: [backups:/app/backups]
     depends_on:
@@ -33,6 +34,15 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    restart: unless-stopped
+    logging: *logging
+
+  # Browser untuk melewati tantangan Cloudflare (Luvyaa). Hanya dipanggil bila fetch biasa kena tantangan; ±500 MB RAM saat dipakai.
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:latest
+    environment:
+      LOG_LEVEL: info
+      TZ: Asia/Jakarta
     restart: unless-stopped
     logging: *logging
 

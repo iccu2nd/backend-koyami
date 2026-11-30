@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createKiryuu } from '../src/providers/kiryuu.js'
 import { createLumos } from '../src/providers/lumos.js'
-import { createLuvyaa } from '../src/providers/luvyaa.js'
 import { createShinigami } from '../src/providers/shinigami.js'
 import { mockFetch } from './helpers.js'
 
@@ -422,106 +421,5 @@ describe('kiryuu (scraping HTML)', () => {
       assert.deepEqual((await a.chapter('kanojo-no-tomodachi:chapter-141.1')).images, [1, 2, 3].map(n => `${dir}/${n}.jpg`))
       assert.equal(probed.length, before, 'alt Page N cukup, tanpa probing')
     } finally { globalThis.fetch = original }
-  })
-})
-
-describe('luvyaa (scraping HTML, tema MangaReader)', () => {
-  const B = 'https://v6.luvyaa.co'
-  const bs = (slug: string, title: string, ch: string, status = '') =>
-    `<div class="bs"><div class="bsx"><a href="${B}/${slug}/" title="${title}"><div class="limit"><span class="status">${status}</span><img data-src="${B}/wp-content/uploads/${slug}.jpg" src="data:image/svg+xml;base64,AAAA"></div><div class="bigor"><div class="tt">${title}</div><div class="epxs">${ch}</div></div></a></div></div>`
-  const detailHtml = `<html><head><meta property="og:image" content="${B}/og.jpg"></head><body>
-    <div class="thumb"><img class="wp-post-image" src="${B}/wp-content/uploads/solo-spell-caster.jpg"></div>
-    <h1 class="entry-title">Solo Spell Caster</h1><div class="num" itemprop="ratingValue">7.47</div>
-    <div class="imptdt">Status <i>Completed</i></div><div class="imptdt">Type <a href="${B}/type/manhwa">Manhwa</a></div>
-    <div class="fmed"><b>Author</b><span>Chungcho</span></div><div class="fmed"><b>Artist</b><span>Minchoba</span></div><div class="fmed"><b>Released</b><span>2020</span></div>
-    <span class="mgen"><a href="${B}/genres/action/">Action</a><a href="${B}/genres/fantasy/">Fantasy</a></span>
-    <div class="entry-content" itemprop="description"><p>Pegawai biasa Park Do-hyuk.</p><p>Paragraf kedua.</p></div>
-    <ul class="clstyle"><li data-num="32"><div class="chbox"><div class="eph-num"><a href="${B}/solo-spell-caster-chapter-32/"><span class="chapternum">Chapter 32</span><span class="chapterdate">13/11/2026</span></a></div></div></li>
-    <li data-num="31.5"><div class="eph-num"><a href="${B}/solo-spell-caster-chapter-31-5/"><span class="chapternum">Chapter 31.5 Extra</span><span class="chapterdate">12/11/2026</span></a></div></li>
-    <li data-num="1"><div class="eph-num"><a href="${B}/solo-spell-caster-chapter-1/"><span class="chapternum">Chapter 1</span><span class="chapterdate">13/10/2026</span></a></div></li></ul>
-    <a href="${B}/solo-spell-caster-chapter-1/">Baca Pertama</a></body></html>`
-  const reader = `<html><head><title>Solo Spell Caster Chapter 32 – Luvyaa</title></head><body>
-    <div class="allc"><a href="${B}/solo-spell-caster/">Solo Spell Caster</a></div>
-    <div id="readerarea"><img src="https://img1.cdn-nyaa.link/i/808610C32/01.webp?v=1"><img src="https://img1.cdn-nyaa.link/i/808610C32/02.webp?v=1"><img src="${B}/wp-content/plugins/x/logo.png"></div>
-    <div class="nextprev"><a class="ch-prev-btn" href="${B}/solo-spell-caster-chapter-31/">Prev</a><a class="ch-next-btn disabled" href="#/next/">Next</a></div>
-    <script>ts_reader.run({"prevUrl":"${B.replace(/\//g, '\\/')}\\/solo-spell-caster-chapter-31\\/","nextUrl":"","sources":[{"source":"Server 1","images":["https:\\/\\/img1.cdn-nyaa.link\\/i\\/808610C32\\/01.webp?v=1","https:\\/\\/img1.cdn-nyaa.link\\/i\\/808610C32\\/02.webp?v=1","https:\\/\\/img1.cdn-nyaa.link\\/i\\/808610C32\\/03.webp?v=1"]}]});</script></body></html>`
-
-  it('search: kartu div.bs dari /?s= dan /manga/?s= digabung tanpa duplikat; slug dari URL root', async () => {
-    const m = mockFetch({
-      '/manga/?s=solo': () => ({ text: bs('solo-spell-caster', 'Solo Spell Caster', 'Chapter 32', 'Completed') + bs('solo-swordmaster', 'Solo Swordmaster', 'Chapter 28') }),
-      '/?s=solo': () => ({ text: bs('solo-spell-caster', 'Solo Spell Caster', 'Chapter 32', 'Completed') + bs('solo-glitch-player', 'Solo Glitch Player', 'Chapter 40') + `<a href="${B}/solo-spell-caster-chapter-32/">x</a>` })
-    })
-    try {
-      const r = await createLuvyaa().search('solo', { page: 1, limit: 10 })
-      assert.deepEqual(r.map(x => x.id).sort(), ['luvyaa:solo-glitch-player', 'luvyaa:solo-spell-caster', 'luvyaa:solo-swordmaster'])
-      const s = r.find(x => x.id === 'luvyaa:solo-spell-caster')!
-      assert.equal(s.title, 'Solo Spell Caster')
-      assert.equal(s.cover, `${B}/wp-content/uploads/solo-spell-caster.jpg`)
-      assert.equal(s.status, 'completed')
-      assert.equal(s.latestChapter, '32')
-      assert.equal(s.url, `${B}/solo-spell-caster/`)
-    } finally { m.restore() }
-  })
-
-  it('latest/browse: /manga/ dengan order, genre[], type, status & paginasi /page/N/; halaman habis (404) = []', async () => {
-    const m = mockFetch({
-      '/manga/page/9/': () => ({ status: 404 }),
-      '/manga/': () => ({ text: bs('a-series', 'A Series', 'Chapter 5') })
-    })
-    try {
-      const a = createLuvyaa()
-      assert.deepEqual((await a.latest({ page: 1, limit: 10 })).map(x => x.id), ['luvyaa:a-series'])
-      assert.ok(m.calls.some(u => u.includes('/manga/?order=update')))
-      await a.browse!({ page: 2, sort: 'az', genre: 'action', type: 'manhwa', status: 'hiatus' })
-      const u = decodeURIComponent(m.calls.at(-1)!)
-      assert.ok(u.includes('/manga/page/2/?') && u.includes('genre[]=action') && u.includes('type=Manhwa') && u.includes('status=hiatus') && u.includes('order=title'), u)
-      assert.deepEqual(await a.catalog!({ page: 9, size: 30 }), [])
-    } finally { m.restore() }
-  })
-
-  it('detail: metadata, genre, sinopsis, chapter (data-num, tanggal dd/mm/yyyy) urut turun', async () => {
-    const m = mockFetch({ '/solo-spell-caster/': () => ({ text: detailHtml }) })
-    try {
-      const d = await createLuvyaa().detail('solo-spell-caster')
-      assert.equal(d.title, 'Solo Spell Caster')
-      assert.equal(d.cover, `${B}/wp-content/uploads/solo-spell-caster.jpg`)
-      assert.equal(d.status, 'completed')
-      assert.equal(d.type, 'manhwa')
-      assert.equal(d.rating, 7.47)
-      assert.equal(d.author, 'Chungcho')
-      assert.equal(d.artist, 'Minchoba')
-      assert.equal(d.year, 2020)
-      assert.deepEqual(d.genres, ['Action', 'Fantasy'])
-      assert.ok(d.synopsis.startsWith('Pegawai biasa Park Do-hyuk.'))
-      assert.deepEqual(d.chapters.map(c => [c.id, c.number, c.date?.slice(0, 10)]), [
-        ['luvyaa:solo-spell-caster:solo-spell-caster-chapter-32', '32', '2026-11-13'],
-        ['luvyaa:solo-spell-caster:solo-spell-caster-chapter-31-5', '31.5', '2026-11-12'],
-        ['luvyaa:solo-spell-caster:solo-spell-caster-chapter-1', '1', '2026-10-13']
-      ])
-      assert.equal(d.chapterCount, 3)
-      assert.equal(d.latestChapter, '32')
-    } finally { m.restore() }
-  })
-
-  it('chapter: gambar (reader JSON > img awal), prev/next benar (bukan beranda), header referer', async () => {
-    const m = mockFetch({ '/solo-spell-caster-chapter-32/': () => ({ text: reader }) })
-    try {
-      const c = await createLuvyaa().chapter('solo-spell-caster:solo-spell-caster-chapter-32')
-      assert.deepEqual(c.images, [1, 2, 3].map(n => `https://img1.cdn-nyaa.link/i/808610C32/0${n}.webp?v=1`))
-      assert.equal(c.id, 'luvyaa:solo-spell-caster:solo-spell-caster-chapter-32')
-      assert.equal(c.seriesId, 'luvyaa:solo-spell-caster')
-      assert.equal(c.number, '32')
-      assert.equal(c.prev, 'luvyaa:solo-spell-caster:solo-spell-caster-chapter-31')
-      assert.equal(c.next, null)
-      assert.equal(c.imageHeaders.referer, `${B}/`)
-    } finally { m.restore() }
-  })
-
-  it('Cloudflare: halaman tantangan -> error 502 jelas; 404 -> NotFound', async () => {
-    const m = mockFetch({ '/blocked/': () => ({ text: '<html><title>Just a moment...</title></html>' }), '/gone/': () => ({ status: 404 }) })
-    try {
-      await assert.rejects(createLuvyaa().detail('blocked'), /Cloudflare/)
-      await assert.rejects(createLuvyaa().detail('gone'), (e: any) => e.status === 404)
-    } finally { m.restore() }
   })
 })

@@ -1,16 +1,30 @@
-import { NotFoundError, TimeoutError, UpstreamError } from '../core/errors.js'
-import { cid, isoDate, memo, numOrNull, pathSegment, sid, slugify, splitOnce } from '../core/util.js'
+import { NotFoundError, UpstreamError } from '../core/errors.js'
+import { cid, memo, numOrNull, pathSegment, sid, slugify, splitOnce } from '../core/util.js'
 import type { BrowseOptions, ChapterContent, ChapterSummary, ProviderAdapter, SeriesDetail, SeriesStatus, SeriesSummary } from '../core/types.js'
-import { cachedSession, clearSession, solve, solverEnabled } from './cloudflare.js'
+import { CfSession } from './cf.js'
 
 const KEY = 'luvyaa'
-// Luvyaa (tema MangaReader/WordPress) memakai domain berversi (v6, ...); ubah lewat env LUVYAA_BASE.
+// Luvyaa memakai tema WordPress "MangaReader" dan sering pindah subdomain (v6, v7, ...); ubah lewat env LUVYAA_BASE.
 const BASE = (process.env.LUVYAA_BASE || 'https://v6.luvyaa.co').replace(/\/+$/, '')
-const UA = process.env.LUVYAA_UA || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36'
-/** Opsional: cookie `cf_clearance=...` hasil browser (harus sepasang dengan LUVYAA_UA). Tanpa ini, aktifkan CF_SOLVER=1 (lihat cloudflare.ts). */
-const COOKIE = process.env.LUVYAA_COOKIE || ''
-const TIMEOUT_MS = 8000
+const UA = process.env.LUVYAA_UA || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
 
+/**
+ * Situs ini dijaga tantangan Cloudflare. Cara melewatinya (lihat README):
+ *  - LUVYAA_SOLVER_URL = alamat FlareSolverr (browser sungguhan, dibuka SEKALI lalu cookie dipakai ulang), atau
+ *  - LUVYAA_COOKIE (`cf_clearance=...`) + LUVYAA_UA dari browser (sering gagal di server karena cookie terikat IP).
+ */
+export const session = new CfSession({
+  base: BASE,
+  label: 'Luvyaa',
+  envPrefix: 'LUVYAA',
+  ua: UA,
+  cookie: process.env.LUVYAA_COOKIE || '',
+  solverUrl: process.env.LUVYAA_SOLVER_URL || process.env.CF_SOLVER_URL || '',
+  timeoutMs: 12_000,
+  solverTimeoutMs: Number(process.env.LUVYAA_SOLVER_TIMEOUT_MS) || 45_000
+})
+
+// ---- util parsing ----
 const decode = (s: string) =>
   s
     .replace(/&#0*(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
@@ -26,73 +40,10 @@ const text = (s: unknown) => decode(String(s ?? '').replace(/<[^>]+>/g, ' ')).re
 const attr = (tag: string, name: string) => tag.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i'))?.slice(1).find(v => v !== undefined)
 const byNumber = (a: { number: string }, b: { number: string }) => (parseFloat(b.number) || 0) - (parseFloat(a.number) || 0)
 
-// ---- HTTP (+ Cloudflare) ----
-const BLOCKED = /just a moment|cf-browser-verification|attention required|enable javascript and cookies/i
-const blocked = (body: string) => body.length < 15000 && (BLOCKED.test(body) || (/challenge-platform/i.test(body) && /cf_chl_opt/i.test(body)))
-
-interface HttpOptions {
-  signal?: AbortSignal
-}
-interface Raw {
-  status: number
-  body: string
-  mitigated: string | null
-}
-
-async function fetchOnce(url: string, o: HttpOptions): Promise<Raw> {
-  const timeout = AbortSignal.timeout(TIMEOUT_MS)
-  const session = cachedSession(BASE)
-  try {
-    const res = await fetch(url, {
-      signal: o.signal ? AbortSignal.any([timeout, o.signal]) : timeout,
-      headers: {
-        'user-agent': session?.userAgent ?? UA,
-        accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'accept-language': 'id,en-US;q=0.9,en;q=0.8',
-        referer: `${BASE}/`,
-        ...((session?.cookie || COOKIE) ? { cookie: session?.cookie || COOKIE } : {})
-      }
-    })
-    const mitigated = res.headers.get('cf-mitigated')
-    if (res.status === 404) {
-      await res.body?.cancel()
-      return { status: 404, body: '', mitigated }
-    }
-    // Isi non-2xx hanya dibaca bila mungkin halaman tantangan Cloudflare.
-    if (!res.ok && res.status !== 403 && res.status !== 503) {
-      await res.body?.cancel()
-      return { status: res.status, body: '', mitigated }
-    }
-    return { status: res.status, body: await res.text(), mitigated }
-  } catch (e) {
-    if ((e as Error)?.name === 'TimeoutError' || (e as Error)?.name === 'AbortError') throw new TimeoutError('Luvyaa timeout')
-    throw new UpstreamError(`Luvyaa gagal (${(e as Error)?.message || 'error'})`)
-  }
-}
-
-const challenged = (r: Raw) => r.status === 403 || r.status === 503 || (r.status === 200 && blocked(r.body))
-
-async function http(path: string, o: HttpOptions = {}): Promise<string> {
-  const url = /^https?:\/\//.test(path) ? path : BASE + path
-  let r = await fetchOnce(url, o)
-  if (challenged(r) && solverEnabled()) {
-    clearSession(BASE)
-    await solve(`${BASE}/`) // sesi baru (cf_clearance + UA) lalu ulang sekali
-    r = await fetchOnce(url, o)
-  }
-  if (r.status === 404) throw new NotFoundError('Not found upstream')
-  if (r.status < 200 || r.status >= 300) {
-    throw new UpstreamError(`HTTP ${r.status}${r.mitigated ? ` [cf-mitigated: ${r.mitigated}]` : ''}`, r.status)
-  }
-  if (blocked(r.body)) throw new UpstreamError('diblokir Cloudflare (halaman tantangan); isi LUVYAA_COOKIE + LUVYAA_UA atau aktifkan CF_SOLVER=1', 403)
-  return r.body
-}
-
-// ---- util parsing ----
 const abs = (href?: string | null): string => {
   if (!href) return ''
   const h = decode(href).trim()
-  if (!h || /^(data|blob|javascript):/i.test(h) || h === '#') return ''
+  if (!h || /^(data|blob|javascript):/i.test(h) || h === '#' || h.startsWith('#')) return ''
   try {
     return new URL(h.startsWith('//') ? `https:${h}` : h, BASE + '/').toString()
   } catch {
@@ -100,50 +51,68 @@ const abs = (href?: string | null): string => {
   }
 }
 
-const NOT_COVER = /gravatar\.com|\/avatar|logo|favicon|\/icons?\/|emoji|spinner|loading|placeholder|blank\./i
+const NOT_IMG = /gravatar\.com|\/avatar|logo|favicon|\/icons?\/|emoji|spinner|loading|placeholder|blank\.|(?:^|[/_.-])ads?[/_.-]|\.svg(?:[?#]|$)|\.gif(?:[?#]|$)|\/wp-content\/(?:plugins|themes)\//i
+
+/** `data-src` dulu (lazy-load), baru `src`; placeholder data: dibuang. */
 function imgUrl(tag: string): string {
-  for (const c of [attr(tag, 'data-src'), attr(tag, 'data-lazy-src'), attr(tag, 'data-original'), attr(tag, 'src')]) {
+  const srcset = attr(tag, 'srcset')?.split(',')[0]?.trim().split(/\s+/)[0]
+  for (const c of [attr(tag, 'data-src'), attr(tag, 'data-lazy-src'), attr(tag, 'data-original'), attr(tag, 'src'), srcset]) {
     const u = abs(c)
-    if (u && !NOT_COVER.test(u)) return u
+    if (u && !NOT_IMG.test(u)) return u
   }
   return ''
+}
+
+const MONTHS: Record<string, number> = {
+  january: 1, jan: 1, januari: 1, february: 2, feb: 2, februari: 2, march: 3, mar: 3, maret: 3, april: 4, apr: 4, may: 5, mei: 5, june: 6, jun: 6, juni: 6,
+  july: 7, jul: 7, juli: 7, august: 8, aug: 8, agu: 8, agustus: 8, september: 9, sep: 9, sept: 9, october: 10, oct: 10, okt: 10, oktober: 10,
+  november: 11, nov: 11, nop: 11, december: 12, dec: 12, des: 12, desember: 12
+}
+const UNIT_MS: Record<string, number> = { detik: 1e3, second: 1e3, menit: 6e4, minute: 6e4, jam: 36e5, hour: 36e5, hari: 864e5, day: 864e5, minggu: 6048e5, week: 6048e5, bulan: 2592e6, month: 2592e6, tahun: 31536e6, year: 31536e6 }
+
+function utc(y: number, m: number, d: number): string | null {
+  if (m < 1 || m > 12 || d < 1 || d > 31 || y < 1990) return null
+  const t = Date.UTC(y, m - 1, d)
+  return Number.isNaN(t) ? null : new Date(t).toISOString()
+}
+
+/** Format situs: "13/11/2026" (dd/mm/yyyy); juga "November 13, 2026", "13 Nov 2026", ISO, dan "2 hari lalu". Tanggal di masa depan dianggap tidak valid. */
+export function parseDate(raw: string, now = Date.now()): string | null {
+  const s = raw.trim()
+  if (!s) return null
+  let out: string | null = null
+  let m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/)
+  if (m) {
+    let d = +m[1], mo = +m[2]
+    if (mo > 12 && d <= 12) [d, mo] = [mo, d] // mm/dd/yyyy
+    out = utc(+m[3], mo, d)
+  } else if ((m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ]([\d:.]+)Z?)?/))) {
+    out = Number.isNaN(Date.parse(s)) ? utc(+m[1], +m[2], +m[3]) : new Date(Date.parse(s.includes('T') || !m[4] ? s : s.replace(' ', 'T') + 'Z')).toISOString()
+  } else if ((m = s.match(/^([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})$/))) {
+    out = utc(+m[3], MONTHS[m[1].toLowerCase()] ?? 0, +m[2])
+  } else if ((m = s.match(/^(\d{1,2})\s+([A-Za-z]{3,9})\.?\s+(\d{4})$/))) {
+    out = utc(+m[3], MONTHS[m[2].toLowerCase()] ?? 0, +m[1])
+  } else if ((m = s.toLowerCase().match(/(?:(\d+)|\b(?:an?|se)\b)\s*(detik|second|menit|minute|jam|hour|hari|day|minggu|week|bulan|month|tahun|year)s?\s*(?:ago|lalu)/))) {
+    const ms = UNIT_MS[m[2]] * (m[1] ? parseInt(m[1], 10) : 1)
+    const at = now - ms
+    out = new Date(ms >= 864e5 ? Math.floor(at / 864e5) * 864e5 : at).toISOString()
+  } else if (/baru saja|just now/i.test(s)) out = new Date(now).toISOString()
+  return out && Date.parse(out) <= now + 864e5 ? out : null
 }
 
 function statusOf(s: unknown): SeriesStatus | null {
   const v = String(s ?? '').toLowerCase()
   if (/hiatus/.test(v)) return 'hiatus'
-  if (/complete|tamat|selesai/.test(v)) return 'completed'
+  if (/complete|tamat|selesai|end\b/.test(v)) return 'completed'
   if (/ongoing|on going|berjalan/.test(v)) return 'ongoing'
   return null
 }
 
-/** "13/11/2026" (dd/mm/yyyy) -> ISO; selain itu format tanggal umum / relatif ("2 hari lalu"). */
-const UNIT_MS: Record<string, number> = { detik: 1e3, second: 1e3, menit: 6e4, minute: 6e4, jam: 36e5, hour: 36e5, hari: 864e5, day: 864e5, minggu: 6048e5, week: 6048e5, bulan: 2592e6, month: 2592e6, tahun: 31536e6, year: 31536e6 }
-const REL = /(\d+)\s*(detik|menit|jam|hari|minggu|bulan|tahun|second|minute|hour|day|week|month|year)s?\s*(?:ago|lalu)/i
-function dateOf(raw: string, now = Date.now()): string | null {
-  const t = raw.trim()
-  if (!t) return null
-  const dmy = t.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/)
-  if (dmy) {
-    const d = new Date(Date.UTC(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1])))
-    return d.getUTCDate() === Number(dmy[1]) && d.getTime() <= now + 864e5 ? d.toISOString() : null
-  }
-  const rel = t.toLowerCase().match(REL)
-  if (rel) {
-    const ms = UNIT_MS[rel[2]] * parseInt(rel[1], 10)
-    const at = now - ms
-    return new Date(ms >= 864e5 ? Math.floor(at / 864e5) * 864e5 : at).toISOString()
-  }
-  const iso = isoDate(t)
-  return iso && Date.parse(iso) <= now + 864e5 ? iso : null
-}
+// ---- rute: seri = /<slug>/ (atau /manga/<slug>/), chapter = /<slug>-chapter-<n>/ ----
+const RESERVED = new Set(['manga', 'genres', 'genre', 'page', 'wp-content', 'wp-admin', 'wp-json', 'wp-login.php', 'author', 'tag', 'category', 'bookmark', 'list-mode', 'az-list', 'search', 'login', 'register', 'feed', 'comments', 'privacy-policy', 'dmca', 'contact', 'terms', 'about'])
+const CHAPTER_SLUG = /(?:^|-)(?:chapter|ch)[-_]?\d/i
 
-const CHAPTER_SLUG = /(?:^|-)(?:chapter|ch)-?\d/i
-const SECTION_PREFIX = new Set(['manga', 'komik', 'series', 'comic'])
-const RESERVED = new Set(['genres', 'genre', 'page', 'tag', 'author', 'artist', 'category', 'bookmark', 'wp-content', 'wp-admin', 'wp-json', 'feed', 'daftar-komik', 'az-list'])
-
-/** URL Luvyaa -> slug seri / slug chapter. Seri: `/<slug>/`; chapter: `/<seri>-chapter-<n>/`. */
-function route(href: string): { slug: string; chapter: boolean } | null {
+function segments(href: string): string[] | null {
   let u: URL
   try {
     u = new URL(href)
@@ -151,60 +120,79 @@ function route(href: string): { slug: string; chapter: boolean } | null {
     return null
   }
   if (u.origin !== new URL(BASE).origin) return null
-  const p = u.pathname.split('/').filter(Boolean).map(s => {
+  return u.pathname.split('/').filter(Boolean).map(s => {
     try {
       return decodeURIComponent(s)
     } catch {
       return s
     }
   })
-  const seg = SECTION_PREFIX.has(p[0]) && p.length === 2 ? p[1] : p.length === 1 ? p[0] : ''
-  if (!seg || RESERVED.has(seg) || /\.(?:php|xml|json|jpe?g|png|webp)$/i.test(seg)) return null
-  return { slug: seg, chapter: CHAPTER_SLUG.test(seg) }
+}
+
+/** Slug seri dari URL halaman seri; null bila bukan halaman seri (chapter, genre, halaman statis). */
+function seriesSlug(href: string): string | null {
+  const p = segments(href)
+  if (!p) return null
+  const s = p.length === 1 ? p[0] : p.length === 2 && p[0] === 'manga' ? p[1] : ''
+  if (!s || RESERVED.has(s.toLowerCase()) || CHAPTER_SLUG.test(s) || /^\d+$/.test(s)) return null
+  return s
+}
+
+/** Slug chapter dari URL chapter (segmen terakhir yang berpola `...-chapter-N`). */
+function chapterSlug(href: string): string | null {
+  const p = segments(href)
+  const s = p?.length === 1 ? p[0] : p?.length === 2 && p[0] === 'manga' ? p[1] : ''
+  return s && CHAPTER_SLUG.test(s) ? s : null
 }
 
 /** `solo-spell-caster-chapter-32` -> "32", `...-chapter-12-5` -> "12.5". */
-function numberFromSlug(slug: string): string {
-  const m = slug.match(/(?:chapter|ch)-?(\d+(?:[.-]\d+)?)(?:-[a-z]+)?$/i)
+function numberOf(chSlug: string, series?: string): string {
+  const rest = series && chSlug.startsWith(series) ? chSlug.slice(series.length) : chSlug
+  const m = rest.match(/(?:chapter|ch)[-_]?(\d+(?:[-.]\d+)?)/i)
   return (m?.[1] ?? '').replace('-', '.')
 }
 
-// ---- kartu seri (pencarian / katalog) ----
+// ---- kartu seri (div.bs > div.bsx) ----
 interface Card {
   slug: string
+  url: string
   title: string
   cover: string
   type: string
   status: string
-  latest: string
+  latest: string | null
+  rating: number | null
 }
 
-const CARD_START = /<div[^>]*class\s*=\s*["'][^"']*\bbs\b[^"']*["'][^>]*>/gi
-const classText = (block: string, cls: string) => {
-  const m = block.match(new RegExp(`<(\\w+)[^>]*class\\s*=\\s*["'][^"']*\\b${cls}\\b[^"']*["'][^>]*>([\\s\\S]*?)</\\1>`, 'i'))
-  return m ? text(m[2]) : ''
-}
-
-/** Kartu `div.bs` tema MangaReader: dipotong per kartu (awal kartu berikutnya = akhir kartu ini). */
 function parseCards(html: string): Card[] {
-  const starts = [...html.matchAll(CARD_START)].map(m => m.index as number)
+  const starts = [...html.matchAll(/<div\b[^>]*class=["'][^"']*\bbs\b[^"']*["'][^>]*>/gi)].map(m => m.index!)
   const out = new Map<string, Card>()
-  starts.forEach((from, i) => {
-    const block = html.slice(from, Math.min(starts[i + 1] ?? html.length, from + 4000))
-    const a = block.match(/<a\b([^>]*)>/i)
-    const r = a ? route(abs(attr(a[1], 'href'))) : null
-    if (!a || !r || r.chapter || out.has(r.slug)) return
-    const heading = text(block.match(/<(?:div|h[2-5])[^>]*class\s*=\s*["'][^"']*\btt\b[^"']*["'][^>]*>([\s\S]*?)<\/(?:div|h[2-5])>/i)?.[1])
-    const title = text(attr(a[1], 'title')) || heading || text(block.match(/<h[2-5][^>]*>([\s\S]*?)<\/h[2-5]>/i)?.[1])
-    if (!title) return
+  starts.forEach((at, i) => {
+    const block = html.slice(at, Math.min(starts[i + 1] ?? at + 5000, at + 5000))
+    const a = block.match(/<a\b[^>]*href\s*=\s*["'][^"']+["'][^>]*>/i)?.[0]
+    const url = abs(a && attr(a, 'href'))
+    const slug = url && seriesSlug(url)
+    if (!slug || out.has(slug)) return
     const img = block.match(/<img\b[^>]*>/i)?.[0]
-    out.set(r.slug, {
-      slug: r.slug,
+    const title =
+      text(block.match(/<div\b[^>]*class=["'][^"']*\btt\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/i)?.[1]) ||
+      text(a && attr(a, 'title')) ||
+      text(block.match(/<h[2-5][^>]*>([\s\S]*?)<\/h[2-5]>/i)?.[1]) ||
+      text(img && attr(img, 'alt'))
+    if (!title) return
+    const typed = block.match(/<(?:span|div|i)\b[^>]*class=["'][^"']*\btype\b[^"']*["'][^>]*>([\s\S]*?)<\/(?:span|div|i)>/i)?.[1]
+    const status = block.match(/<(?:span|div)\b[^>]*class=["'][^"']*\bstatus\b[^"']*["'][^>]*>([\s\S]*?)<\/(?:span|div)>/i)?.[1]
+    const epx = text(block.match(/<div\b[^>]*class=["'][^"']*\bepxs\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/i)?.[1])
+    const score = numOrNull(text(block.match(/<div\b[^>]*class=["'][^"']*\bnumscore\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/i)?.[1]).replace(',', '.'))
+    out.set(slug, {
+      slug,
+      url,
       title,
       cover: img ? imgUrl(img) : '',
-      type: classText(block, 'type'),
-      status: classText(block, 'status'),
-      latest: classText(block, 'epxs') || classText(block, 'ch')
+      type: text(typed).toLowerCase(),
+      status: text(status),
+      latest: epx.match(/(\d+(?:\.\d+)?)/)?.[1] ?? null,
+      rating: score != null && score > 0 && score <= 10 ? score : null
     })
   })
   return [...out.values()]
@@ -217,291 +205,298 @@ function toSummary(c: Card): SeriesSummary {
     provider: KEY,
     title: c.title,
     cover: c.cover,
-    url: `${BASE}/${c.slug}/`,
-    type: c.type.toLowerCase() || null,
+    url: c.url,
+    type: c.type || null,
     status: statusOf(c.status),
     genres: [],
-    rating: null,
+    rating: c.rating,
     chapterCount: null,
-    latestChapter: c.latest.match(/(\d+(?:\.\d+)?)/)?.[1] ?? (c.latest || null),
+    latestChapter: c.latest,
     sources: [{ provider: KEY, id }]
   }
 }
 
-// ---- pencarian & katalog ----
-const ORDERBY = { latest: 'update', popular: 'popular', rating: 'popular', az: 'title' } as const
+// ---- daftar / pencarian / filter ----
+/** Nilai `order` di filter situs: update, latest (baru ditambah), popular, title, titlereverse. */
+const ORDER = { latest: 'update', popular: 'popular', rating: 'popular', az: 'title' } as const
 const SITE_TYPES = ['manga', 'manhwa', 'manhua', 'comic', 'novel']
 const SITE_STATUS: Record<string, string> = { ongoing: 'ongoing', completed: 'completed', hiatus: 'hiatus' }
-const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
 interface ListQuery {
-  q?: string
   page?: number
-  genre?: string[]
-  type?: string
-  status?: string
   order?: string
+  genre?: string[]
+  status?: string
+  type?: string
+  q?: string
 }
 
-/** Daftar `/manga/?...` (filter genre/tipe/status + sortir), halaman > 1 di `/manga/page/N/`. */
-async function listing(q: ListQuery): Promise<SeriesSummary[]> {
-  const params = new URLSearchParams()
-  if (q.q) params.set('s', q.q)
-  for (const g of q.genre ?? []) params.append('genre[]', g)
-  if (q.status) params.set('status', q.status)
-  if (q.type) params.set('type', q.type)
-  if (q.order) params.set('order', q.order)
-  const page = q.page && q.page > 1 ? `page/${q.page}/` : ''
-  const qs = params.toString()
+/** `/manga/` dengan filter (`/manga/page/N/?genre[]=..&status=..&type=..&order=..`), sama seperti form filter situs. */
+function listPath(o: ListQuery): string {
+  const p = new URLSearchParams()
+  if (o.q) p.set('s', o.q)
+  for (const g of o.genre ?? []) p.append('genre[]', g)
+  if (o.status) p.set('status', o.status)
+  if (o.type) p.set('type', o.type)
+  if (o.order) p.set('order', o.order)
+  const q = p.toString()
+  return `/manga/${o.page && o.page > 1 ? `page/${o.page}/` : ''}${q ? `?${q}` : ''}`
+}
+
+/** Halaman di luar jangkauan (404) = daftar habis, bukan error. */
+async function list(o: ListQuery): Promise<SeriesSummary[]> {
   try {
-    return parseCards(await http(`/manga/${page}${qs ? `?${qs}` : ''}`)).map(toSummary)
+    return parseCards(await session.html(listPath(o))).map(toSummary)
   } catch (e) {
-    if (e instanceof NotFoundError) return [] // halaman melewati batas = habis
+    if (e instanceof NotFoundError && (o.page ?? 1) > 1) return []
     throw e
   }
 }
 
-/** Pencarian WordPress bawaan `/?s=` (juga dipakai tombol cari situs). */
-async function searchPage(q: string, page: number): Promise<SeriesSummary[]> {
+async function search(q: string, page: number): Promise<SeriesSummary[]> {
   try {
-    return parseCards(await http(`/${page > 1 ? `page/${page}/` : ''}?${new URLSearchParams({ s: q })}`)).map(toSummary)
+    return parseCards(await session.html(`${page > 1 ? `/page/${page}` : ''}/?${new URLSearchParams({ s: q })}`)).map(toSummary)
   } catch (e) {
-    if (e instanceof NotFoundError) return []
+    if (e instanceof NotFoundError && page > 1) return []
     throw e
   }
 }
 
-async function latest(page: number, limit: number): Promise<SeriesSummary[]> {
-  const rows = await listing({ page, order: ORDERBY.latest })
-  if (rows.length || page > 1) return rows.slice(0, Math.max(limit, 30))
-  return parseCards(await http('/')).map(toSummary).slice(0, limit) // cadangan: beranda
-}
-
-// ---- genre ----
-/** Genre situs (checkbox `genre[]` di /manga/): slug unified -> slug & nama situs. Di-memo 1 jam. */
+/** Genre situs dari form filter `/manga/` (checkbox `genre[]`): slug unified -> nilai & nama situs. Di-memo 1 jam. */
 const siteGenres = memo(async () => {
-  const html = await http('/manga/')
+  const html = await session.html('/manga/')
   const map = new Map<string, { slug: string; name: string }>()
-  for (const m of html.matchAll(/<input\b[^>]*name\s*=\s*["']genre\[\][^>]*>\s*<label[^>]*>([\s\S]*?)<\/label>/gi)) {
-    const slug = attr(m[0], 'value')
-    const name = text(m[1])
-    if (!slug || !name) continue
-    map.set(slugify(name) || slug, { slug, name })
-    map.set(slug, { slug, name })
+  const add = (value: string, name: string) => {
+    if (!value || !name) return
+    map.set(slugify(name) || value, { slug: value, name })
+    map.set(value, { slug: value, name })
+  }
+  for (const m of html.matchAll(/<input\b([^>]*)>\s*<label\b[^>]*>([\s\S]*?)<\/label>/gi)) {
+    if (!/name\s*=\s*["']genre\[\]["']/i.test(m[1])) continue
+    add(attr(m[1], 'value') ?? '', text(m[2]))
+  }
+  if (!map.size) {
+    for (const m of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
+      const slug = attr(m[1], 'href')?.match(/\/genres?\/([^/?#]+)\/?$/i)?.[1]
+      if (slug) add(decodeURIComponent(slug), text(m[2]))
+    }
   }
   return map
 }, 3_600_000, 1)
 
 async function browse(o: BrowseOptions): Promise<SeriesSummary[]> {
   let genre: { slug: string; name: string } | undefined
-  let matched = false
   if (o.genre) {
-    const hit = (await siteGenres('').catch(() => undefined))?.get(o.genre)
-    matched = !!hit
-    // Daftar genre gagal dibaca -> coba slug unified apa adanya (umumnya sama dengan slug situs).
-    genre = hit ?? { slug: o.genre, name: o.genre }
+    genre = (await siteGenres('').catch(() => undefined))?.get(o.genre)
+    if (!genre) return [] // genre ini tidak dikenal Luvyaa
   }
-  const type = o.type && SITE_TYPES.includes(o.type) ? o.type : ''
-  const rows = await listing({
-    q: o.q,
-    page: o.page,
-    genre: genre ? [genre.slug] : [],
-    type: type ? capitalize(type) : '',
-    status: o.status ? SITE_STATUS[o.status] : undefined,
-    order: ORDERBY[o.sort] ?? 'popular'
-  })
-  return rows.map(r => ({ ...r, type: type || r.type, status: statusOf(o.status) ?? r.status, genres: genre && matched ? [genre.name] : r.genres }))
-}
-
-async function search(q: string, page: number, limit: number): Promise<SeriesSummary[]> {
-  const res = await Promise.allSettled([searchPage(q, page), listing({ q, page, order: ORDERBY.popular })])
-  const rows = [...new Map(res.flatMap(r => (r.status === 'fulfilled' ? r.value : [])).map(s => [s.id, s])).values()]
-  if (!rows.length) {
-    const failed = res.find((r): r is PromiseRejectedResult => r.status === 'rejected')
-    if (failed && res.every(r => r.status === 'rejected')) throw failed.reason
-  }
-  return rows.slice(0, Math.max(limit, 40))
+  const type = o.type && SITE_TYPES.includes(o.type.toLowerCase()) ? o.type.toLowerCase() : ''
+  const status = o.status ? SITE_STATUS[o.status] : undefined
+  const rows = await list({ page: o.page, order: ORDER[o.sort] ?? 'update', genre: genre ? [genre.slug] : [], status, type, q: o.q })
+  return rows.map(r => ({ ...r, type: type || r.type, status: statusOf(o.status) ?? r.status, genres: genre ? [genre.name] : r.genres }))
 }
 
 // ---- detail ----
-function toLines(html: string): string[] {
-  const body = html
-    .replace(/<(script|style|svg|noscript|head)\b[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<\/?(?:p|div|li|ul|ol|tr|td|th|h[1-6]|section|article|br|span|dt|dd|label|a|button|strong|b|i)\b[^>]*>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-  return decode(body)
+function paragraphs(html: string): string {
+  return decode(html.replace(/<\/(?:p|div|li)>|<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ' '))
     .split('\n')
-    .map(s => s.replace(/\s+/g, ' ').trim())
+    .map(l => l.replace(/\s+/g, ' ').trim())
     .filter(Boolean)
+    .join('\n')
 }
 
-/** Pasangan label/nilai di kotak info (`Status`, `Type`, `Author`, ...): label dan nilai bisa satu baris atau dua baris berurutan. */
-function labelValue(lines: string[], labels: string[]): string {
-  for (let i = 0; i < lines.length; i++) {
-    const l = lines[i].toLowerCase().replace(/\s*:\s*$/, '')
-    for (const label of labels) {
-      if (l === label) {
-        const next = lines[i + 1]
-        if (next && next.length < 80 && !/^(status|type|tipe|author|penulis|artist|seniman|released|rilis|tahun|rating|genres?|serialization)\s*:?$/i.test(next)) return next.replace(/^[:\-\s]+/, '')
-      } else if (lines[i].toLowerCase().startsWith(label) && /^[\s:\-]/.test(lines[i].slice(label.length)) && lines[i].length - label.length < 70) {
-        const rest = lines[i].slice(label.length).replace(/^[\s:\-]+/, '')
-        if (rest) return rest
-      }
-    }
+/** Pasangan label/nilai dari `.imptdt` (Status/Type) dan `.fmed` (Author/Artist/Released/...). */
+function infoOf(html: string): Map<string, string> {
+  const info = new Map<string, string>()
+  for (const m of html.matchAll(/<div\b[^>]*class=["'][^"']*\bfmed\b[^"']*["'][^>]*>\s*<b[^>]*>([\s\S]*?)<\/b>\s*<span[^>]*>([\s\S]*?)<\/span>/gi)) {
+    const k = text(m[1]).toLowerCase().replace(/\s*:\s*$/, '')
+    const v = text(m[2])
+    if (k && v && v !== '-' && !info.has(k)) info.set(k, v)
   }
-  return ''
-}
-
-function synopsisOf(html: string): string {
-  const block =
-    html.match(/<div[^>]*itemprop\s*=\s*["']description["'][^>]*>([\s\S]*?)<\/div>/i)?.[1] ??
-    html.match(/<div[^>]*class\s*=\s*["'][^"']*\bsinopsis\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/i)?.[1] ??
-    html.match(/<div[^>]*class\s*=\s*["'][^"']*entry-content-single[^"']*["'][^>]*>([\s\S]*?)<\/div>/i)?.[1]
-  if (block) {
-    const s = text(block.replace(/<\/p>/gi, '\n').replace(/<br\s*\/?>/gi, '\n')).trim()
-    if (s) return s
+  for (const m of html.matchAll(/<div\b[^>]*class=["'][^"']*\bimptdt\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/gi)) {
+    const t = text(m[1]).match(/^(status|type|tipe|released|rilis)\b\s*:?\s*(.+)$/i)
+    if (t && !info.has(t[1].toLowerCase())) info.set(t[1].toLowerCase(), t[2].trim())
   }
-  const meta = html.match(/<meta[^>]+(?:property=["']og:description["']|name=["']description["'])[^>]*>/i)?.[0]
-  return meta ? text(attr(meta, 'content')) : ''
+  return info
 }
 
-function parseChapters(html: string, slug: string): (ChapterSummary & { chapter: string })[] {
+function parseChapters(html: string, series: string): (ChapterSummary & { chapter: string })[] {
   const found = new Map<string, { number: string; title: string; date: string | null }>()
-  const add = (href: string, inner: string, attrNum?: string) => {
-    const r = route(abs(href))
-    if (!r || r.slug === slug) return
-    const label = text(inner.match(/<span[^>]*class\s*=\s*["'][^"']*chapternum[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)?.[1] ?? inner.replace(/<span[^>]*chapterdate[\s\S]*?<\/span>/gi, ' '))
-    const date = dateOf(text(inner.match(/<span[^>]*class\s*=\s*["'][^"']*chapterdate[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)?.[1] ?? inner.match(/<time[^>]*>([\s\S]*?)<\/time>/i)?.[1]))
-    const number = (attrNum && /^\d+(?:\.\d+)?$/.test(attrNum) ? attrNum : '') || label.match(/\bchapter\s*(\d+(?:\.\d+)?)/i)?.[1] || numberFromSlug(r.slug)
-    if (!number && !r.chapter) return
-    const title = label.replace(/\bchapter\s*\d+(?:\.\d+)?/i, '').replace(/^[\s:\-–|•·]+|[\s:\-–|•·]+$/g, '').trim()
-    if (!found.has(r.slug)) found.set(r.slug, { number, title, date })
+  const add = (href: string | undefined, num: string, label: string, date: string) => {
+    const ch = chapterSlug(abs(href))
+    if (!ch || found.has(ch)) return
+    const number = num || label.match(/(?:chapter|ch\.?)\s*(\d+(?:\.\d+)?)/i)?.[1] || numberOf(ch, series)
+    const title = label.replace(/^\s*(?:chapter|ch\.?)\s*\d+(?:\.\d+)?\s*[:\-–|•·]?\s*/i, '').trim()
+    found.set(ch, { number, title: title.length > 100 ? '' : title, date: parseDate(date) })
   }
-  // Daftar chapter tema: <li data-num="32"><a href="..."><span class="chapternum">Chapter 32</span><span class="chapterdate">..</span></a></li>
-  for (const m of html.matchAll(/<li\b([^>]*\bdata-num\b[^>]*)>([\s\S]*?)<\/li>/gi)) {
-    const a = m[2].match(/<a\b([^>]*)>([\s\S]*?)<\/a>/i)
-    if (a) add(attr(a[1], 'href') ?? '', a[2], decode(attr(m[1], 'data-num') ?? '').trim())
+  for (const m of html.matchAll(/<li\b[^>]*\bdata-num\s*=\s*["']?([^"'\s>]*)["']?[^>]*>([\s\S]*?)<\/li>/gi)) {
+    const a = m[2].match(/<a\b[^>]*>/i)?.[0]
+    const label = text(m[2].match(/<span\b[^>]*class=["'][^"']*\bchapternum\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)?.[1]) || text(m[2].match(/<a\b[^>]*>([\s\S]*?)<\/a>/i)?.[1])
+    const date = text(m[2].match(/<span\b[^>]*class=["'][^"']*\bchapterdate\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)?.[1]) || text(m[2].match(/<time\b[^>]*>([\s\S]*?)<\/time>/i)?.[1])
+    add(a && attr(a, 'href'), decode(m[1]).trim().replace(/-/g, '.'), label, date)
   }
   if (!found.size) {
+    // Cadangan: tema lain / markup berubah -> semua anchor berpola chapter milik seri ini.
     for (const m of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
-      const r = route(abs(attr(m[1], 'href')))
-      if (r?.chapter && r.slug.startsWith(slug)) add(attr(m[1], 'href') ?? '', m[2])
+      const ch = chapterSlug(abs(attr(m[1], 'href')))
+      if (ch && ch.startsWith(series)) add(attr(m[1], 'href'), '', text(m[2]), '')
     }
   }
   return [...found]
-    .map(([chapter, c]) => ({ chapter, id: cid(KEY, `${slug}:${chapter}`), number: c.number, title: c.title.length > 100 ? '' : c.title, date: c.date }))
+    .map(([chapter, c]) => ({ chapter, id: cid(KEY, `${series}:${chapter}`), number: c.number, title: c.title, date: c.date }))
+    .filter(c => c.number !== '')
     .sort(byNumber)
 }
 
 async function detail(slug: string): Promise<SeriesDetail> {
-  const html = await http(`/${pathSegment(slug)}/`)
-  const lines = toLines(html)
+  let html: string
+  try {
+    html = await session.html(`/${pathSegment(slug)}/`)
+  } catch (e) {
+    if (!(e instanceof NotFoundError)) throw e
+    html = await session.html(`/manga/${pathSegment(slug)}/`) // sebagian instalasi memakai /manga/<slug>/
+  }
   const chapters = parseChapters(html, slug)
   const id = sid(KEY, slug)
-  const title =
-    text(html.match(/<h1[^>]*class\s*=\s*["'][^"']*entry-title[^"']*["'][^>]*>([\s\S]*?)<\/h1>/i)?.[1]) ||
-    text(html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1]) ||
-    text(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]).replace(/\s*[–—|-]\s*Luvyaa.*$/i, '')
+  const title = text(
+    html.match(/<h1\b[^>]*class=["'][^"']*entry-title[^"']*["'][^>]*>([\s\S]*?)<\/h1>/i)?.[1] ||
+      html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ||
+      html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]
+  )
+    .replace(/\s*[–—|-]\s*Luvyaa.*$/i, '')
+    .replace(/^Baca\s+(?:Komik\s+)?/i, '')
+    .trim()
   if (!title && !chapters.length) throw new NotFoundError('Komik tidak ditemukan')
 
-  const thumb = html.match(/<div[^>]*class\s*=\s*["'][^"']*\bthumb\b[^"']*["'][^>]*>[\s\S]*?<img\b[^>]*>/i)?.[0].match(/<img\b[^>]*>/i)?.[0] ?? html.match(/<img\b[^>]*wp-post-image[^>]*>/i)?.[0]
-  const ogImg = html.match(/<meta[^>]+property=["']og:image["'][^>]*>/i)?.[0]
-  const genreBlock = html.match(/<span[^>]*class\s*=\s*["'][^"']*\bmgen\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)?.[1]
-  const genreSrc = genreBlock ?? html
+  const thumb = html.match(/<div\b[^>]*class=["'][^"']*\bthumb\b[^"']*["'][^>]*>[\s\S]*?<img\b[^>]*>/i)?.[0].match(/<img\b[^>]*>/i)?.[0]
+  const og = html.match(/<meta\b[^>]*property=["']og:image["'][^>]*>/i)?.[0]
+  const info = infoOf(html)
+  const mgen = html.match(/<span\b[^>]*class=["'][^"']*\bmgen\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/i)?.[1]
+  const genreSrc = mgen ?? html
   const genres = [...new Set([...genreSrc.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)].filter(a => /\/genres?\/[^/"'?#]+/i.test(attr(a[1], 'href') ?? '')).map(a => text(a[2])).filter(g => g && g.length < 40))]
-  const status = html.match(/<div[^>]*class\s*=\s*["'][^"']*\bimptdt\b[^"']*["'][^>]*>\s*Status\s*<i[^>]*>([\s\S]*?)<\/i>/i)?.[1] ?? labelValue(lines, ['status'])
-  const typeRaw = html.match(/<div[^>]*class\s*=\s*["'][^"']*\bimptdt\b[^"']*["'][^>]*>\s*Type\s*<a[^>]*>([\s\S]*?)<\/a>/i)?.[1] ?? labelValue(lines, ['type', 'tipe'])
-  const ratingRaw = html.match(/itemprop\s*=\s*["']ratingValue["'][^>]*>\s*([\d.]+)/i)?.[1] ?? html.match(/class\s*=\s*["'][^"']*numscore[^"']*["'][^>]*>\s*([\d.]+)/i)?.[1]
-  const rating = numOrNull(ratingRaw)
-  const year = labelValue(lines, ['released', 'rilis', 'tahun']).match(/\b(19|20)\d{2}\b/)?.[0]
-
+  const synopsis = paragraphs(
+    html.match(/<div\b[^>]*itemprop=["']description["'][^>]*>([\s\S]*?)<\/div>/i)?.[1] ??
+      html.match(/<div\b[^>]*class=["'][^"']*\bentry-content\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/i)?.[1] ??
+      ''
+  ) || text(og && attr(og, 'content'))
+  const ratingRaw = html.match(/itemprop=["']ratingValue["'][^>]*>\s*([\d.,]+)/i)?.[1] ?? html.match(/<div\b[^>]*class=["'][^"']*\bnum\b[^"']*["'][^>]*>\s*([\d.,]+)\s*<\/div>/i)?.[1]
+  const rating = numOrNull(ratingRaw?.replace(',', '.'))
+  const year = (info.get('released') ?? info.get('rilis') ?? '').match(/\b(?:19|20)\d{2}\b/)?.[0]
   return {
     id,
     provider: KEY,
     title: title || slug,
-    cover: (thumb && imgUrl(thumb)) || (ogImg && abs(attr(ogImg, 'content'))) || '',
+    cover: (thumb && imgUrl(thumb)) || abs(og && attr(og, 'content')) || '',
     url: `${BASE}/${slug}/`,
-    type: text(typeRaw).toLowerCase() || null,
-    status: statusOf(text(status)),
+    type: (info.get('type') ?? info.get('tipe') ?? '').toLowerCase() || null,
+    status: statusOf(info.get('status')),
     genres,
     rating: rating != null && rating > 0 && rating <= 10 ? rating : null,
     chapterCount: chapters.length,
     latestChapter: chapters[0]?.number ?? null,
     sources: [{ provider: KEY, id }],
-    synopsis: synopsisOf(html),
-    author: labelValue(lines, ['author', 'pengarang', 'penulis']),
-    artist: labelValue(lines, ['artist', 'ilustrator', 'seniman']),
+    synopsis,
+    author: info.get('author') ?? info.get('pengarang') ?? '',
+    artist: info.get('artist') ?? info.get('ilustrator') ?? '',
     year: numOrNull(year),
     chapters: chapters.map(({ chapter: _c, ...c }) => c)
   }
 }
 
 // ---- chapter ----
-const NON_PAGE = /\/wp-content\/(?:plugins|themes)\/|avatar|gravatar|logo|\bicon|emoji|banner|\/ads?\/|wpadmngr|admaven|\.svg(?:[?#]|$)|\.gif(?:[?#]|$)/i
+/** Objek JSON di `ts_reader.run({...})` (daftar gambar per server + prevUrl/nextUrl). Dipindai per kurung kurawal, bukan regex rakus. */
+function tsReader(html: string): Record<string, any> | null {
+  const i = html.search(/ts_reader\.run\(\s*\{/)
+  if (i < 0) return null
+  const start = html.indexOf('{', i)
+  let depth = 0
+  let str = false
+  let esc = false
+  for (let j = start; j < html.length; j++) {
+    const ch = html[j]
+    if (str) {
+      if (esc) esc = false
+      else if (ch === '\\') esc = true
+      else if (ch === '"') str = false
+    } else if (ch === '"') str = true
+    else if (ch === '{') depth++
+    else if (ch === '}' && --depth === 0) {
+      try {
+        return JSON.parse(html.slice(start, j + 1))
+      } catch {
+        return null
+      }
+    }
+  }
+  return null
+}
 
-function blockImages(block: string): string[] {
+const pageOk = (u: string) => !!u && !NOT_IMG.test(u)
+
+function readerImages(html: string): string[] {
   const out: string[] = []
-  for (const tag of block.match(/<img\b[^>]*>/gi) ?? []) {
-    const u = [attr(tag, 'data-src'), attr(tag, 'data-lazy-src'), attr(tag, 'data-original'), attr(tag, 'src')].map(abs).find(x => x && !NON_PAGE.test(x))
-    if (u) out.push(u)
+  const ts = tsReader(html)
+  const sources: any[] = Array.isArray(ts?.sources) ? ts!.sources : []
+  const best = sources.map(s => (Array.isArray(s?.images) ? (s.images as unknown[]) : [])).sort((a, b) => b.length - a.length)[0] ?? []
+  for (const x of best) {
+    const u = abs(typeof x === 'string' ? x : '')
+    if (pageOk(u)) out.push(u)
   }
-  return out
-}
-
-/** Pembaca tema (ts_reader.run({... "images":[...]})): daftar gambar lengkap, juga bila di HTML dimuat lewat JS. */
-function scriptImages(html: string): string[] {
-  const raw = html.match(/"images"\s*:\s*(\[[\s\S]*?\])/i)?.[1]
-  if (raw) {
-    try {
-      const arr = JSON.parse(raw)
-      if (Array.isArray(arr)) return arr.map(x => abs(typeof x === 'string' ? x : '')).filter(u => u && !NON_PAGE.test(u))
-    } catch {}
+  if (!out.length) {
+    const at = html.search(/id=["']readerarea["']/i)
+    if (at >= 0) {
+      let seg = html.slice(at, at + 600_000)
+      const cut = seg.search(/class=["'][^"']*\b(?:chnav|nextprev|ch-prev-btn)\b/i)
+      if (cut > 0) seg = seg.slice(0, cut)
+      for (const tag of seg.match(/<img\b[^>]*>/gi) ?? []) {
+        const u = imgUrl(tag)
+        if (pageOk(u)) out.push(u)
+      }
+    }
   }
-  const run = html.match(/ts_reader\.run\(\s*(\{[\s\S]*?\})\s*\)/i)?.[1] ?? ''
-  return [...run.matchAll(/(?:https?:)?(?:\\?\/){2}[^\s"'\\)]+\.(?:jpe?g|png|webp|avif)(?:\?[^\s"'\\)]*)?/gi)].map(m => abs(m[0].replace(/\\\//g, '/'))).filter(u => u && !NON_PAGE.test(u))
-}
-
-function pageImages(html: string): string[] {
-  const area =
-    html.match(/<div[^>]*id\s*=\s*["']readerarea["'][^>]*>([\s\S]*?)<\/div>\s*(?:<div[^>]*class\s*=\s*["'][^"']*(?:chapter-nav|nextprev|comments|wpdcom)|<\/article>|<\/main>)/i)?.[1] ??
-    html.match(/<div[^>]*id\s*=\s*["']readerarea["'][^>]*>([\s\S]*?)<\/div>/i)?.[1] ??
-    html.match(/<div[^>]*class\s*=\s*["'][^"']*\breaderarea\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/i)?.[1]
-  const a = [...new Set(area ? blockImages(area) : [])]
-  const b = [...new Set(scriptImages(html))]
-  if (b.length > a.length) return b // reader JS lengkap > <img> awal (lazy)
-  if (a.length) return a
-  const content = html.match(/<div[^>]*class\s*=\s*["'][^"']*entry-content[^"']*["'][^>]*>([\s\S]*?)<\/div>/i)?.[1]
-  return [...new Set(content ? blockImages(content) : [])]
+  if (!out.length) {
+    const content = html.match(/<div\b[^>]*class=["'][^"']*\bentry-content\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/i)?.[1] ?? ''
+    for (const tag of content.match(/<img\b[^>]*>/gi) ?? []) {
+      const u = imgUrl(tag)
+      if (pageOk(u)) out.push(u)
+    }
+  }
+  return [...new Set(out)]
 }
 
 async function chapter(ref: string): Promise<ChapterContent> {
   const [slug, ch] = splitOnce(ref)
-  const html = await http(`/${pathSegment(ch)}/`)
-  const images = pageImages(html)
+  const html = await session.html(`/${pathSegment(ch)}/`)
+  const images = readerImages(html)
   if (!images.length) throw new UpstreamError(`gambar chapter tidak ditemukan (html ${html.length}B, ${(html.match(/<img\b/gi) ?? []).length} img)`)
 
-  const link = (href?: string | null) => {
-    const r = route(abs(href?.replace(/\\\//g, '/')))
-    return r?.chapter && r.slug !== ch ? cid(KEY, `${slug}:${r.slug}`) : null
+  // prev/next harus berupa chapter milik seri yang sama (bukan beranda / "#").
+  const link = (href?: string | null): string | null => {
+    const target = chapterSlug(abs(href))
+    return target && target !== ch && target.startsWith(slug) ? cid(KEY, `${slug}:${target}`) : null
   }
-  let prev: string | null = link(html.match(/"prevUrl"\s*:\s*"([^"]*)"/)?.[1])
-  let next: string | null = link(html.match(/"nextUrl"\s*:\s*"([^"]*)"/)?.[1])
-  if (!prev || !next) {
-    for (const m of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
-      const label = text(m[2]).toLowerCase()
-      const rel = (attr(m[1], 'rel') ?? '').toLowerCase()
-      const cls = (attr(m[1], 'class') ?? '').toLowerCase()
-      const target = link(attr(m[1], 'href'))
-      if (!target) continue
-      if (!prev && (rel.includes('prev') || /prev|sebelumnya/.test(cls) || /\bprev(ious)?\b|sebelumnya/.test(label))) prev = target
-      else if (!next && (rel.includes('next') || /next|selanjutnya|berikutnya/.test(cls) || /\bnext\b|selanjutnya|berikutnya/.test(label))) next = target
-    }
+  const ts = tsReader(html)
+  let prev = link(typeof ts?.prevUrl === 'string' ? ts.prevUrl : null)
+  let next = link(typeof ts?.nextUrl === 'string' ? ts.nextUrl : null)
+  for (const m of html.matchAll(/<link\b[^>]*>/gi)) {
+    const rel = (attr(m[0], 'rel') ?? '').toLowerCase()
+    if (rel === 'prev') prev ??= link(attr(m[0], 'href'))
+    else if (rel === 'next') next ??= link(attr(m[0], 'href'))
+  }
+  for (const m of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
+    const target = link(attr(m[1], 'href'))
+    if (!target) continue
+    const rel = (attr(m[1], 'rel') ?? '').toLowerCase()
+    const cls = (attr(m[1], 'class') ?? '').toLowerCase()
+    const label = text(m[2]).toLowerCase()
+    if (!prev && (rel.includes('prev') || /\bprev(?:_page|-btn)?\b|ch-prev/.test(cls) || /\bprev(?:ious)?\b|sebelumnya/.test(label))) prev = target
+    else if (!next && (rel.includes('next') || /\bnext(?:_page|-btn)?\b|ch-next/.test(cls) || /\bnext\b|berikutnya|selanjutnya/.test(label))) next = target
   }
 
   return {
     id: cid(KEY, `${slug}:${ch}`),
     seriesId: sid(KEY, slug),
-    number: numberFromSlug(ch),
+    number: numberOf(ch, slug),
     images,
     prev,
     next,
@@ -509,21 +504,20 @@ async function chapter(ref: string): Promise<ChapterContent> {
   }
 }
 
-// Gambar chapter ada di CDN terpisah (mis. img1.cdn-nyaa.link) dan memerlukan referer situs.
-const imageHeaders = (): Record<string, string> => ({ 'user-agent': cachedSession(BASE)?.userAgent ?? UA, referer: `${BASE}/`, origin: BASE, accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8' })
+const imageHeaders = (): Record<string, string> => ({ 'user-agent': session.userAgent, referer: `${BASE}/`, origin: BASE, accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8' })
 
 export function createLuvyaa(): ProviderAdapter {
   return {
     key: KEY,
     name: 'Luvyaa',
     baseUrl: BASE,
-    search: (q, { page, limit }) => search(q, page, limit),
+    search: (q, { page }) => search(q, page),
     browse,
-    catalog: ({ page }) => listing({ page, order: ORDERBY.latest }),
+    catalog: ({ page }) => list({ page, order: ORDER.latest }),
     async listGenres() {
       return [...new Set([...(await siteGenres('')).values()].map(g => g.name))]
     },
-    latest: ({ page, limit }) => latest(page, limit),
+    latest: ({ page, type }) => list({ page, order: ORDER.latest, type: type && SITE_TYPES.includes(type.toLowerCase()) ? type.toLowerCase() : undefined }),
     detail: ref => detail(ref),
     chapter: ref => chapter(ref),
     imageHeaders
