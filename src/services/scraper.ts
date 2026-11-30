@@ -453,6 +453,20 @@ export class ScraperService {
     return this.hideBroken(this.byGenreAll(slug, o))
   }
 
+  browse(o: PageQuery & GenreFilters & { genres: string[] }): Promise<ListResult> {
+    const { genres, ...f } = o
+    const sort = o.sort ?? 'latest'
+    if (genres.length === 1) return this.byGenre(genres[0], f)
+    if (!genres.length && !o.type && !o.status) {
+      if (sort === 'latest') return this.latest(f)
+      if (sort === 'popular') return this.popular({ ...f, days: 7 })
+    }
+    const store = this.o.store
+    if (!store.browse) return genres.length ? this.byGenre(genres[0], f) : this.latest(f)
+    const key = `bw:${genres.join(',')}:${o.provider ?? ''}:${sort}:${o.type ?? ''}:${o.status ?? ''}:${o.page}:${o.limit}`
+    return this.hideBroken(this.dbList(key, o, () => store.browse!({ ...dbPage(o), genres, sort, type: o.type, status: o.status })))
+  }
+
   private async byGenreAll(slug: string, o: PageQuery & GenreFilters): Promise<ListResult> {
     const providers: Record<string, ProviderStatus> = {}
     const key = `gs:${slug}:${o.provider ?? ''}:${o.sort ?? 'latest'}:${o.type ?? ''}:${o.status ?? ''}:${o.page}:${o.limit}`

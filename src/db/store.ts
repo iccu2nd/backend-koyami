@@ -1,6 +1,6 @@
 import { levelFor, xpForLevel, XP_MAX } from '../core/xp.js'
 import type { Pool, PoolClient } from 'pg'
-import type { ChapterContent, ChapterSummary, DbPage, GenreFilters, GenreRow, SortKey, ProviderKey, SeriesDetail, SeriesSummary, SeriesStatus, SourceRef, Store } from '../core/types.js'
+import type { BrowseFilters, ChapterContent, ChapterSummary, DbPage, GenreFilters, GenreRow, SortKey, ProviderKey, SeriesDetail, SeriesSummary, SeriesStatus, SourceRef, Store } from '../core/types.js'
 import { normTitle, slugify } from '../core/util.js'
 import { OPEN_POLICY, type StorageGuard, type StoragePolicy } from '../services/storage/policy.js'
 
@@ -495,6 +495,41 @@ export class PgStore implements Store {
             ? ' LEFT JOIN (SELECT series_id, SUM(views) AS views FROM series_views WHERE day > CURRENT_DATE - 30 GROUP BY series_id) v ON v.series_id = s.id'
             : ''),
         where: `WHERE ${where.join(' AND ')}`,
+        params,
+        order: GENRE_ORDER[sort]
+      },
+      p
+    )
+  }
+
+  browse(p: DbPage & BrowseFilters) {
+    const params: unknown[] = []
+    const where: string[] = []
+    const add = (cond: string, v: unknown) => {
+      params.push(v)
+      where.push(cond.replace('?', `$${params.length}`))
+    }
+    if (p.provider) add('s.provider = ?', p.provider)
+    if (p.type) add('s.type = ?', p.type)
+    if (p.status) add('s.status = ?', p.status)
+    if (p.genres.length) {
+      params.push(p.genres)
+      const a = params.length
+      params.push(p.genres.length)
+      const b = params.length
+      where.push(
+        `s.id IN (SELECT sg.series_id FROM series_genres sg JOIN genres g ON g.id = sg.genre_id WHERE g.slug = ANY($${a}::text[]) GROUP BY sg.series_id HAVING COUNT(DISTINCT g.slug) = $${b}::int)`
+      )
+    }
+    const sort: SortKey = p.sort ?? 'latest'
+    const popular = sort === 'popular'
+    return this.list(
+      {
+        select: popular ? ', SUM(COALESCE(v.views, 0)) OVER (PARTITION BY s.norm_title) AS score' : '',
+        join: popular
+          ? 'LEFT JOIN (SELECT series_id, SUM(views) AS views FROM series_views WHERE day > CURRENT_DATE - 30 GROUP BY series_id) v ON v.series_id = s.id'
+          : '',
+        where: where.length ? `WHERE ${where.join(' AND ')}` : '',
         params,
         order: GENRE_ORDER[sort]
       },

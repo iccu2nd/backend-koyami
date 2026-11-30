@@ -103,6 +103,10 @@ export interface GenreFilters {
   status?: string
 }
 
+export interface BrowseFilters extends GenreFilters {
+  genres: string[]
+}
+
 /** Akses persistensi (PostgreSQL). Diinjeksi ke service agar mudah diuji. */
 export interface Store {
   syncProviders(list: { key: string; name: string; baseUrl: string }[]): Promise<void>
@@ -129,6 +133,7 @@ export interface Store {
   recommended(p: DbPage): Promise<SeriesSummary[]>
   genres(): Promise<GenreRow[]>
   byGenre(slug: string, p: DbPage & GenreFilters): Promise<SeriesSummary[]>
+  browse?(p: DbPage & BrowseFilters): Promise<SeriesSummary[]>
   addViews(rows: { provider: ProviderKey; ref: string; n: number }[]): Promise<void>
   needingDetail(limit: number): Promise<{ provider: ProviderKey; ref: string }[]>
   prune(): Promise<void>

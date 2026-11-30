@@ -106,6 +106,7 @@ const statusQ = { type: 'string', enum: ['ongoing', 'completed', 'hiatus'] } as 
 
 export const Q = {
   genre: { type: 'object', properties: { page, limit, provider, sort, type: format, status: statusQ } },
+  browse: { type: 'object', properties: { page, limit, provider, sort, type: format, status: statusQ, genres: { type: 'string', maxLength: 400, description: 'Slug genre dipisah koma; seri harus memenuhi SEMUA genre' } } },
   paged: { type: 'object', properties: { page, limit, provider } },
   search: {
     type: 'object',

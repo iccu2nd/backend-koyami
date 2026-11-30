@@ -135,4 +135,20 @@ export const catalogRoutes: FastifyPluginAsync<{ svc: ScraperService }> = async 
     },
     async (req, reply) => reply.headers(publicCache(60)).send(await svc.byGenre(req.params.slug.toLowerCase(), req.query))
   )
+
+  app.get<{ Querystring: Paged & { sort: SortKey; type?: string; status?: string; genres?: string } }>(
+    '/browse',
+    {
+      schema: {
+        tags: ['catalog'],
+        summary: 'Jelajah: gabungan genre (semua harus cocok) + format + status + sortir',
+        querystring: Q.browse,
+        response: R.list
+      }
+    },
+    async (req, reply) => {
+      const genres = [...new Set((req.query.genres ?? '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean))].slice(0, 6)
+      return reply.headers(publicCache(60)).send(await svc.browse({ ...req.query, genres }))
+    }
+  )
 }
