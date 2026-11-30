@@ -20,7 +20,7 @@ interface CommentItem {
   myVote: number
   /** jumlah balasan (hanya relevan untuk komentar teratas) */
   replyCount: number
-  /** `topRank`: 1-3 bila penulis juara papan XP mingguan (tag emas/perak/perunggu); tidak ada = bukan juara */
+  /** `topRank`: 1-3 bila penulis juara papan XP season (tag emas/perak/perunggu); tidak ada = bukan juara */
   user: { id: number; username: string; displayName: string; avatarV: number; level: number; verified: boolean; isOwner: boolean; premium: boolean; topRank?: number }
 }
 

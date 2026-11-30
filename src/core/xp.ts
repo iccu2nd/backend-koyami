@@ -68,22 +68,28 @@ export function levelFor(xp: number): LevelInfo {
 const WIB_MS = 7 * 3600_000
 const DAY_MS = 86_400_000
 
-interface WeekWindow {
-  /** Tanggal Senin minggu ini (WIB), "YYYY-MM-DD" — cocok dengan kolom xp_events.day */
+/** Season 1 mulai 1 Des 2026 00.00 WIB; tiap season berlangsung SEASON_DAYS hari, lalu langsung season berikutnya. */
+const SEASON_EPOCH = Date.UTC(2026, 11, 1)
+export const SEASON_DAYS = 30
+
+interface SeasonWindow {
+  /** Nomor season, mulai dari 1 */
+  season: number
+  /** Tanggal pertama season (WIB), "YYYY-MM-DD" — cocok dengan kolom xp_events.day */
   startDay: string
-  /** Awal minggu (Senin 00.00 WIB), epoch ms */
+  /** Awal season (00.00 WIB), epoch ms */
   startAt: number
-  /** Awal minggu berikutnya = waktu reset papan peringkat, epoch ms */
+  /** Awal season berikutnya = waktu reset papan peringkat, epoch ms */
   endAt: number
 }
 
-/** Jendela papan peringkat mingguan: Senin 00.00 WIB sampai Senin berikutnya (murni, mudah diuji). */
-export function weekWindow(now = Date.now()): WeekWindow {
-  const wall = now + WIB_MS // "jam dinding" WIB dibaca sebagai UTC
-  const dayStart = Math.floor(wall / DAY_MS) * DAY_MS
-  const sinceMonday = (new Date(dayStart).getUTCDay() + 6) % 7 // Senin = 0
-  const start = dayStart - sinceMonday * DAY_MS
-  return { startDay: new Date(start).toISOString().slice(0, 10), startAt: start - WIB_MS, endAt: start + 7 * DAY_MS - WIB_MS }
+/** Jendela papan peringkat season: SEASON_DAYS hari sejak 1 Des 2026 00.00 WIB (murni, mudah diuji). */
+export function seasonWindow(now = Date.now()): SeasonWindow {
+  const today = Math.floor((now + WIB_MS) / DAY_MS) * DAY_MS // "jam dinding" WIB dibaca sebagai UTC
+  const len = SEASON_DAYS * DAY_MS
+  const n = Math.max(0, Math.floor((today - SEASON_EPOCH) / len))
+  const start = SEASON_EPOCH + n * len
+  return { season: n + 1, startDay: new Date(start).toISOString().slice(0, 10), startAt: start - WIB_MS, endAt: start + len - WIB_MS }
 }
 
 export interface Streak {

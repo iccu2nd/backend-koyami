@@ -21,7 +21,7 @@
     },
     {
       "path": "/v1/internal/champions/cron",
-      "schedule": "5 17 * * 0"
+      "schedule": "5 17 * * *"
     }
   ]
 }

@@ -2,7 +2,7 @@ import type { Pool } from 'pg'
 import { ValidationError } from '../core/errors.js'
 import { isPremiumSql, premiumXp } from '../core/premium.js'
 import { PROVIDER_KEYS, type ProviderKey } from '../core/types.js'
-import { CLIENT_KINDS, XP_RULES, levelFor, streakOf, weekWindow, type Streak, type XpKind } from '../core/xp.js'
+import { CLIENT_KINDS, XP_RULES, levelFor, streakOf, seasonWindow, type Streak, type XpKind } from '../core/xp.js'
 
 const REF_RE = /^[a-z0-9_-]{2,20}:[^\s]{1,300}$/i
 /** Tanggal hari ini di WIB (UTC+7), dipakai sebagai ref untuk bonus harian. */
@@ -15,7 +15,7 @@ const TOP_TTL_MS = 30_000
 
 export class XpService {
   private readonly boardCache = new Map<string, { until: number; p: Promise<Leaderboard> }>()
-  private top?: { until: number; week: string; p: Promise<Map<number, number>> }
+  private top?: { until: number; season: number; p: Promise<Map<number, number>> }
 
   constructor(
     private readonly pool: Pool,
@@ -72,16 +72,17 @@ export class XpService {
   }
 
   /**
-   * Papan peringkat XP mingguan (Senin 00.00 WIB → Senin berikutnya): jumlah XP dari buku besar `xp_events` pada minggu berjalan.
+   * Papan peringkat XP season (30 hari, ganti 00.00 WIB): jumlah XP dari buku besar `xp_events` pada season berjalan.
    * Seri skor: yang lebih dulu mencapai skor itu di atas. Akun yang diblokir tidak ikut. `meId` (opsional) → posisi peminta, walau di luar `limit`.
+   * `scope = 'all'` → papan level sepanjang waktu (urut total XP = urut level), tanpa reset; lihat [computeAllTimeBoard].
    */
-  async leaderboard(meId: number | null, limit = 50, now = Date.now()): Promise<Leaderboard> {
-    const win = weekWindow(now)
-    const key = `${win.startDay}|${limit}|${meId ?? 0}`
+  async leaderboard(meId: number | null, limit = 50, now = Date.now(), scope: BoardScope = 'season'): Promise<Leaderboard> {
+    const win = seasonWindow(now)
+    const key = `${scope}|${win.startDay}|${limit}|${meId ?? 0}`
     const hit = this.boardCache.get(key)
     const t = Date.now()
     if (hit && t < hit.until) return hit.p
-    const p = this.computeBoard(meId, limit, now, win)
+    const p = scope === 'all' ? this.computeAllTimeBoard(meId, limit, now) : this.computeBoard(meId, limit, now, win)
     this.boardCache.set(key, { until: t + BOARD_TTL_MS, p })
     p.catch(() => this.boardCache.delete(key))
     if (this.boardCache.size > BOARD_CACHE_MAX) for (const [k, v] of this.boardCache) if (t >= v.until || this.boardCache.size > BOARD_CACHE_MAX) this.boardCache.delete(k)
@@ -89,13 +90,13 @@ export class XpService {
   }
 
   /**
-   * Tiga teratas papan mingguan: id pengguna -> peringkat (1-3). Dipakai untuk tag juara di komentar, chat, dan profil.
-   * Urutan & aturan sama persis dengan [leaderboard] (akun diblokir tidak ikut). Di-cache 30 detik, ganti minggu = hitung ulang.
+   * Tiga teratas papan season: id pengguna -> peringkat (1-3). Dipakai untuk tag juara di komentar, chat, dan profil.
+   * Urutan & aturan sama persis dengan [leaderboard] (akun diblokir tidak ikut). Di-cache 30 detik, ganti season = hitung ulang.
    */
   topThree(now = Date.now()): Promise<Map<number, number>> {
-    const win = weekWindow(now)
+    const win = seasonWindow(now)
     const t = Date.now()
-    if (this.top && this.top.week === win.startDay && t < this.top.until) return this.top.p
+    if (this.top && this.top.season === win.season && t < this.top.until) return this.top.p
     const p = this.pool
       .query(
         `WITH w AS (
@@ -108,14 +109,14 @@ export class XpService {
         [win.startDay]
       )
       .then(({ rows }) => new Map<number, number>(rows.map((r: { user_id: unknown; rank: unknown }) => [Number(r.user_id), Number(r.rank)])))
-    this.top = { until: t + TOP_TTL_MS, week: win.startDay, p }
+    this.top = { until: t + TOP_TTL_MS, season: win.season, p }
     p.catch(() => {
       if (this.top?.p === p) this.top = undefined
     })
     return p
   }
 
-  private async computeBoard(meId: number | null, limit: number, now: number, win: ReturnType<typeof weekWindow>): Promise<Leaderboard> {
+  private async computeBoard(meId: number | null, limit: number, now: number, win: ReturnType<typeof seasonWindow>): Promise<Leaderboard> {
     const { rows } = await this.pool.query(
       `WITH w AS (
          SELECT e.user_id, sum(e.xp)::int AS wxp, max(e.created_at) AS last_at
@@ -129,34 +130,70 @@ export class XpService {
        SELECT r.*, (SELECT count(*) FROM r)::int AS total FROM r WHERE r.rank <= $2::int OR r.user_id = $3::int ORDER BY r.rank`,
       [win.startDay, limit, meId ?? 0]
     )
-    const toEntry = (r: Record<string, unknown>): RankEntry => {
-      const email = String(r.email ?? '').toLowerCase()
-      const isOwner = !!email && this.ownerEmails.includes(email)
-      return {
-        rank: Number(r.rank),
-        id: Number(r.user_id),
-        username: String(r.username),
-        displayName: String(r.display_name ?? ''),
-        avatarV: Number(r.avatar_v ?? 0),
-        level: levelFor(Number(r.xp ?? 0)).level,
-        verified: (r.verified === true || isOwner) && r.verified_hidden !== true,
-        isOwner,
-        premium: r.premium === true,
-        weekXp: Number(r.wxp)
-      }
-    }
+    const toEntry = (r: Record<string, unknown>) => this.toEntry(r)
     const all = rows.map(toEntry)
     const mine = meId ? all.find(e => e.id === meId) : undefined
     return {
+      season: win.season,
       weekStart: win.startAt,
       resetAt: win.endAt,
       now,
       total: rows.length ? Number(rows[0].total) : 0,
       items: all.filter(e => e.rank <= limit),
-      me: mine ? { rank: mine.rank, weekXp: mine.weekXp } : null
+      me: mine ? { rank: mine.rank, weekXp: mine.weekXp, xp: mine.xp } : null
+    }
+  }
+
+  private toEntry(r: Record<string, unknown>): RankEntry {
+    const email = String(r.email ?? '').toLowerCase()
+    const isOwner = !!email && this.ownerEmails.includes(email)
+    const xp = Number(r.xp ?? 0)
+    return {
+      rank: Number(r.rank),
+      id: Number(r.user_id),
+      username: String(r.username),
+      displayName: String(r.display_name ?? ''),
+      avatarV: Number(r.avatar_v ?? 0),
+      level: levelFor(xp).level,
+      xp,
+      verified: (r.verified === true || isOwner) && r.verified_hidden !== true,
+      isOwner,
+      premium: r.premium === true,
+      weekXp: Number(r.wxp ?? 0)
+    }
+  }
+
+  /**
+   * Papan level sepanjang waktu: semua akun (tidak diblokir) dengan total XP > 0, urut total XP terbanyak (level ikut urutan XP).
+   * Seri: id lebih kecil (akun lebih lama) di atas. Tidak ada reset: `weekStart`/`resetAt` = 0.
+   */
+  private async computeAllTimeBoard(meId: number | null, limit: number, now: number): Promise<Leaderboard> {
+    const { rows } = await this.pool.query(
+      `WITH r AS (
+         SELECT u.id AS user_id, u.xp, u.username, u.display_name, u.email, u.verified, ${isPremiumSql('u')} AS premium, u.verified_hidden,
+                CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS avatar_v,
+                row_number() OVER (ORDER BY u.xp DESC, u.id ASC)::int AS rank
+           FROM users u WHERE u.banned_at IS NULL AND u.xp > 0
+       )
+       SELECT r.*, (SELECT count(*) FROM r)::int AS total FROM r WHERE r.rank <= $1::int OR r.user_id = $2::int ORDER BY r.rank`,
+      [limit, meId ?? 0]
+    )
+    const all = rows.map((r: Record<string, unknown>) => this.toEntry(r))
+    const mine = meId ? all.find((e: RankEntry) => e.id === meId) : undefined
+    return {
+      season: seasonWindow(now).season,
+      weekStart: 0,
+      resetAt: 0,
+      now,
+      total: rows.length ? Number(rows[0].total) : 0,
+      items: all.filter((e: RankEntry) => e.rank <= limit),
+      me: mine ? { rank: mine.rank, weekXp: 0, xp: mine.xp } : null
     }
   }
 }
+
+/** `season` = XP season berjalan (reset tiap 30 hari); `all` = level / total XP sepanjang waktu. */
+export type BoardScope = 'season' | 'all'
 
 interface RankEntry {
   rank: number
@@ -165,24 +202,29 @@ interface RankEntry {
   displayName: string
   avatarV: number
   level: number
+  /** total XP seumur akun (dasar level) */
+  xp: number
   verified: boolean
   isOwner: boolean
   premium: boolean
+  /** XP season berjalan (0 pada papan `all`) */
   weekXp: number
 }
 
 interface Leaderboard {
-  /** awal minggu (Senin 00.00 WIB), epoch ms */
+  /** nomor season berjalan */
+  season: number
+  /** awal season (00.00 WIB), epoch ms. Nama field `week*` dipertahankan demi kompatibilitas app lama */
   weekStart: number
-  /** waktu reset berikutnya (Senin 00.00 WIB), epoch ms */
+  /** waktu ganti season berikutnya (00.00 WIB), epoch ms */
   resetAt: number
   /** jam server saat dihitung, epoch ms (untuk hitung mundur tanpa bergantung jam perangkat) */
   now: number
-  /** jumlah pengguna yang punya XP minggu ini */
+  /** jumlah pengguna yang punya XP season ini */
   total: number
   items: RankEntry[]
-  /** posisi peminta bila login & sudah punya XP minggu ini */
-  me: { rank: number; weekXp: number } | null
+  /** posisi peminta bila login & sudah punya XP season ini */
+  me: { rank: number; weekXp: number; xp: number } | null
 }
 
 /** Pasang `topRank` (1-3) pada pengguna di daftar; yang di luar 3 besar dibiarkan tanpa field. Hanya hiasan: gagal = daftar apa adanya. */

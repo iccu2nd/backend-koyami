@@ -70,7 +70,7 @@ export const authRoutes: FastifyPluginAsync<{ auth: AuthService; storage?: Stora
     async (req, reply) => {
       reply.headers({ 'cache-control': 'public, max-age=30' })
       const profile = await auth.publicProfile((req.params as { id: number }).id)
-      // Tag juara 1-3 papan mingguan; hanya hiasan, gagal = profil tanpa tag.
+      // Tag juara 1-3 papan season; hanya hiasan, gagal = profil tanpa tag.
       const topRank = await xp?.topThree().then(m => m.get(profile.id)).catch(() => undefined)
       return { data: topRank ? { ...profile, topRank } : profile }
     }

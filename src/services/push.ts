@@ -98,10 +98,10 @@ export class PushService {
   }
 
   /**
-   * Beri tahu satu juara papan XP mingguan. Pesan data-only ke topic pribadi `u_<id>` (app subscribe saat login);
+   * Beri tahu satu juara papan XP season. Pesan data-only ke topic pribadi `u_<id>` (app subscribe saat login);
    * teks notifikasinya dirangkai di app. Mengembalikan false bila push belum siap / dimatikan (supaya dicoba lagi nanti), melempar bila kirim gagal.
    */
-  async champion(userId: number, rank: number, weekXp: number): Promise<boolean> {
+  async champion(userId: number, rank: number, seasonXp: number, season: number): Promise<boolean> {
     if (!this.configured) return false
     const st = await this.settings()
     if (!st.enabled) return false
@@ -109,7 +109,7 @@ export class PushService {
     if (!m) return false
     await m.send({
       topic: `u_${userId}`,
-      data: { type: 'toprank', rank: String(rank), weekXp: String(weekXp) },
+      data: { type: 'toprank', rank: String(rank), weekXp: String(seasonXp), season: String(season) },
       android: { priority: 'high', ttl: 3 * 24 * 3600 * 1000 }
     })
     return true

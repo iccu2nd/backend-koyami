@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { checkTarget, cleanComment, isJpeg } from '../src/core/util.js'
 import { CommentService } from '../src/services/comments.js'
-import { XP_RULES, levelCost, levelFor, xpForLevel, XP_MAX, MAX_LEVEL, streakOf, weekWindow } from '../src/core/xp.js'
+import { XP_RULES, levelCost, levelFor, xpForLevel, XP_MAX, MAX_LEVEL, streakOf, seasonWindow } from '../src/core/xp.js'
 import { premiumXp } from '../src/core/premium.js'
 import { XpService } from '../src/services/xp.js'
 
@@ -236,17 +236,20 @@ test('XpService: ledger (sekali per ref + batas harian) dan validasi laporan dar
   await assert.rejects(svc.report(7, 'bookmark', undefined), /Referensi/)
 })
 
-test('jendela mingguan: Senin 00.00 WIB sampai Senin berikutnya', () => {
-  // Rabu 2026-11-18 10:00 WIB -> minggu mulai Senin 2026-11-16 00:00 WIB (= 15 Nov 17:00 UTC)
-  const w = weekWindow(Date.parse('2026-11-18T03:00:00Z'))
-  assert.equal(w.startDay, '2026-11-16')
-  assert.equal(new Date(w.startAt).toISOString(), '2026-11-15T17:00:00.000Z')
-  assert.equal(new Date(w.endAt).toISOString(), '2026-11-22T17:00:00.000Z')
-  // Senin 00.00 WIB tepat = awal minggu baru; semenit sebelumnya masih minggu lalu
-  assert.equal(weekWindow(Date.parse('2026-11-15T17:00:00Z')).startDay, '2026-11-16')
-  assert.equal(weekWindow(Date.parse('2026-11-15T16:59:00Z')).startDay, '2026-11-09')
-  // Minggu malam 23.59 WIB masih minggu yang sama (Senin 16 Nov)
-  assert.equal(weekWindow(Date.parse('2026-11-22T16:59:00Z')).startDay, '2026-11-16')
+test('jendela season: 30 hari sejak 1 Des 2026 00.00 WIB, lalu season berikutnya', () => {
+  // 10 Des 2026 10.00 WIB -> season 1 (mulai 1 Des 00.00 WIB = 30 Nov 17:00 UTC)
+  const w = seasonWindow(Date.parse('2026-12-10T03:00:00Z'))
+  assert.equal(w.season, 1)
+  assert.equal(w.startDay, '2026-12-01')
+  assert.equal(new Date(w.startAt).toISOString(), '2026-11-30T17:00:00.000Z')
+  assert.equal(new Date(w.endAt).toISOString(), '2026-12-30T17:00:00.000Z')
+  // 31 Des 00.00 WIB tepat = awal season 2; semenit sebelumnya masih season 1
+  assert.deepEqual([seasonWindow(Date.parse('2026-12-30T17:00:00Z')).season, seasonWindow(Date.parse('2026-12-30T17:00:00Z')).startDay], [2, '2026-12-31'])
+  assert.equal(seasonWindow(Date.parse('2026-12-30T16:59:00Z')).season, 1)
+  assert.equal(seasonWindow(Date.parse('2027-01-29T16:59:00Z')).season, 2)
+  assert.equal(seasonWindow(Date.parse('2027-01-29T17:00:00Z')).startDay, '2027-01-30')
+  // sebelum season 1 dimulai tetap jatuh ke season 1
+  assert.equal(seasonWindow(Date.parse('2026-11-18T03:00:00Z')).season, 1)
 })
 
 test('leaderboard: urutan, tanpa email bocor, posisi sendiri di luar limit', async () => {
@@ -259,18 +262,40 @@ test('leaderboard: urutan, tanpa email bocor, posisi sendiri di luar limit', asy
       return { rows: [row(1, 7, 90, { email: 'Owner@X.id', verified_hidden: true }), row(2, 3, 80, { premium: true }), row(77, 9, 5)] }
     }
   }
-  const board = await new XpService(pool as never, ['owner@x.id']).leaderboard(9, 2, Date.parse('2026-11-18T03:00:00Z'))
-  assert.deepEqual(calls[0].params, ['2026-11-16', 2, 9])
+  const board = await new XpService(pool as never, ['owner@x.id']).leaderboard(9, 2, Date.parse('2026-12-10T03:00:00Z'))
+  assert.deepEqual(calls[0].params, ['2026-12-01', 2, 9])
+  assert.equal(board.season, 1)
   assert.match(calls[0].sql, /banned_at IS NULL/)
   assert.equal(board.total, 120)
   assert.deepEqual(board.items.map(i => [i.rank, i.id, i.weekXp]), [[1, 7, 90], [2, 3, 80]]) // baris ke-77 hanya untuk `me`
-  assert.deepEqual(board.me, { rank: 77, weekXp: 5 })
+  assert.deepEqual(board.me, { rank: 77, weekXp: 5, xp: 40 })
+  assert.deepEqual(board.items.map(i => [i.xp, i.level]), [[40, 2], [40, 2]]) // total XP + level ikut dikirim
   assert.ok(board.items[0].isOwner && !board.items[0].verified) // owner tapi centang disembunyikan
   assert.ok(board.items[1].premium)
   assert.ok(!JSON.stringify(board).includes('@'))
   const anon = await new XpService(pool as never).leaderboard(null, 2)
   assert.equal(anon.me, null)
   assert.equal((await new XpService({ query: async () => ({ rows: [] }) } as never).leaderboard(1)).total, 0)
+})
+
+test('leaderboard scope=all: urut total XP (level), tanpa reset, posisi sendiri di luar limit', async () => {
+  const calls: { sql: string; params: unknown[] }[] = []
+  const row = (rank: number, id: number, xp: number) =>
+    ({ rank, user_id: id, xp, username: 'u' + id, display_name: null, email: `u${id}@x.id`, verified: false, premium: false, verified_hidden: false, avatar_v: 0, total: 30 })
+  const pool = {
+    async query(sql: string, params: unknown[]) {
+      calls.push({ sql, params })
+      return { rows: [row(1, 4, 11604), row(2, 8, 384), row(19, 5, 20)] }
+    }
+  }
+  const board = await new XpService(pool as never).leaderboard(5, 2, Date.now(), 'all')
+  assert.deepEqual(calls[0].params, [2, 5])
+  assert.match(calls[0].sql, /banned_at IS NULL/)
+  assert.match(calls[0].sql, /ORDER BY u\.xp DESC/)
+  assert.equal(board.resetAt, 0)
+  assert.equal(board.total, 30)
+  assert.deepEqual(board.items.map(i => [i.rank, i.xp, i.level]), [[1, 11604, 50], [2, 384, 10]])
+  assert.deepEqual(board.me, { rank: 19, weekXp: 0, xp: 20 })
 })
 
 
