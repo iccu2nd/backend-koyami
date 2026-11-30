@@ -1,6 +1,6 @@
 # Koyami Backend
 
-REST API (Node 22 + TypeScript + Fastify) untuk aplikasi Koyami: agregator komik dari **Shinigami**, **Lumos**, dan **Kiryuu** dengan format data seragam, fallback otomatis antar provider, cache Redis (stale-while-revalidate), dan PostgreSQL sebagai data utama. Dokumentasi interaktif di `/docs`.
+REST API (Node 22 + TypeScript + Fastify) untuk aplikasi Koyami: agregator komik dari **Shinigami**, **Lumos**, **Kiryuu**, dan **Luvyaa** dengan format data seragam, fallback otomatis antar provider, cache Redis (stale-while-revalidate), dan PostgreSQL sebagai data utama. Dokumentasi interaktif di `/docs`.
 
 ## Jalankan
 
@@ -44,7 +44,7 @@ Migration berjalan otomatis saat start (`npm run migrate` untuk manual). Env waj
 | `GET /announcements` | pengumuman aktif (maks. 5) |
 | `GET /providers`, `GET /health` | status provider/breaker, cek PostgreSQL & Redis |
 
-Id unified: `<provider>:<id asli>` (`shinigami:<uuid>`, `lumos:<slug>`; `kiryuu:<slug>`; chapter Lumos/Kiryuu `<provider>:<slug>:<chapter-slug>`). Sukses `{ data, meta }`, error `{ error: { code, message } }`.
+Id unified: `<provider>:<id asli>` (`shinigami:<uuid>`, `lumos:<slug>`; `kiryuu:<slug>`; `luvyaa:<slug>`; chapter Lumos/Kiryuu/Luvyaa `<provider>:<slug>:<chapter-slug>`, di Luvyaa `chapter-slug` = slug URL chapter, mis. `luvyaa:solo-spell-caster:solo-spell-caster-chapter-32`). Sukses `{ data, meta }`, error `{ error: { code, message } }`.
 
 ### Akun, profil, komunitas
 - **Login:** hanya Google (`POST /auth/google`, `GET /auth/me`, `GET /auth/config`); tanpa login = pengunjung (data hanya di perangkat). JWT HS256 90 hari. Isi `GOOGLE_CLIENT_ID` (client type *Web*; buat juga client *Android* untuk `id.koyami.app` + SHA-1 keystore rilis yang tetap).
@@ -115,9 +115,10 @@ Backup: tiap 24 jam ke `BACKUP_DIR` (snapshot konsisten, NDJSON gzip, diverifika
 - **Database:** `migrations/*.sql` transaksional dengan advisory lock; pool 10 (Vercel 2), `statement_timeout` 8 dtk. Jangan ubah nama/isi migration yang sudah dijalankan.
 - **Shinigami:** domain situs & API ditulis langsung di `src/providers/shinigami.ts` (`BASE`, `API`).
 - **Kiryuu:** scraping HTML (tanpa browser headless), prioritas terendah. Domain lewat env `KIRYUU_BASE` (default `https://v7.kiryuu.to`). Bila Cloudflare menampilkan tantangan, isi `KIRYUU_COOKIE` (`cf_clearance=...`) dan `KIRYUU_UA` (User-Agent browser yang sama). Pencarian menggabungkan (1) modal `admin-ajax.php?action=search` (nonce dari beranda; hasil paling relevan), (2) katalog Advanced Search `admin-ajax.php?action=advanced_search` (POST FormData; nonce `search_nonce` dari `action=get_nonce`; 1 halaman API = 2 halaman upstream, jadi hasil banyak) dan (3) pencarian WordPress `/?s=` sebagai cadangan; duplikat dibuang. Katalog yang sama dipakai untuk `latest` halaman > 1 serta `browse` (filter genre/tipe/status + sortir) dan `listGenres` (dibaca dari `searchTerms` situs).
+- **Luvyaa:** scraping HTML (tema MangaReader), prioritas terendah, tanpa API. Domain lewat env `LUVYAA_BASE` (default `https://v6.luvyaa.co`). Seri `/<slug>/`, chapter `/<seri>-chapter-<n>/`; pencarian `/?s=`, katalog/filter `/manga/?genre[]&type&status&order&page`. Situs dilindungi Cloudflare, tiga cara melewatinya: (1) isi `LUVYAA_COOKIE` (`cf_clearance=...`) + `LUVYAA_UA` (User-Agent browser yang sama); (2) `CF_SOLVER=1` — saat kena tantangan, backend membuka Chrome headless (`src/providers/cloudflare.ts`, port `cloudflare-1.cjs`), menyimpan `cf_clearance` + UA 25 menit di memori, lalu mengulang request. Solver butuh `npm i puppeteer` (opsional, bukan dependensi bawaan) dan Chromium (`apk add chromium` + `PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium` bila memakai `puppeteer-core`); tidak cocok untuk Vercel. (3) tanpa keduanya, request yang diblokir menghasilkan error 502 `diblokir Cloudflare` dan provider lain tetap melayani (fallback otomatis).
 
 ## Juara mingguan (Top 3)
 
 Tiap Senin 00.00 WIB, tiga teratas papan XP minggu yang baru selesai dibekukan ke tabel `weekly_winners` (migrasi `040`) oleh `WeeklyChampions`: timer 10 menit di server biasa, atau cron `/v1/internal/champions/cron` di serverless. Tiap juara dikirimi push data-only `type=toprank` ke topic pribadi `u_<id>` (app subscribe saat login); push yang gagal dicoba lagi selama 3 hari, yang sudah terkirim tidak diulang. Riwayatnya publik di `GET /v1/users/:id/champions`. Tag `topRank` (1-3) di komentar, chat, dan profil diambil dari papan minggu berjalan.
 
-**Pencarian & genre lengkap:** `/v1/search` menunggu semua provider lebih lama (`searchGraceMs`/`searchTimeoutMs`), menggabungkan hasil live Shinigami + Lumos (API + katalog) + Kiryuu, lalu menambahkan seri tersimpan di DB yang belum muncul. Crawler (`warmer.crawl`) kini menarik katalog LENGKAP tiap provider (`catalog()`, `catalogPages`) dan semua genre yang dikenal (`genrePages`), sehingga `/v1/genres` & `/v1/genres/{slug}/series` memuat isi ketiga provider.
+**Pencarian & genre lengkap:** `/v1/search` menunggu semua provider lebih lama (`searchGraceMs`/`searchTimeoutMs`), menggabungkan hasil live Shinigami + Lumos (API + katalog) + Kiryuu + Luvyaa, lalu menambahkan seri tersimpan di DB yang belum muncul. Crawler (`warmer.crawl`) kini menarik katalog LENGKAP tiap provider (`catalog()`, `catalogPages`) dan semua genre yang dikenal (`genrePages`), sehingga `/v1/genres` & `/v1/genres/{slug}/series` memuat isi ketiga provider.
