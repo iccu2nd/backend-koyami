@@ -7,6 +7,11 @@ export const premiumXp = (base: number): number => Math.ceil(base * PREMIUM_XP_M
 /** Id tema profil & frame avatar yang valid (tampilannya digambar di app). */
 export const THEMES = ['ocean', 'sakura', 'aurora', 'sunset', 'gold', 'violet'] as const
 export const FRAMES = ['gold', 'neon', 'sakura', 'flame', 'ice', 'emerald'] as const
+/** Frame hadiah juara season (bukan Premium): champ1 = pernah Top 1, champ2 = pernah Top 2 atau lebih baik, champ3 = pernah Top 3 atau lebih baik. */
+export const CHAMP_FRAMES = ['champ1', 'champ2', 'champ3'] as const
+export const isChampFrame = (f: unknown): boolean => (CHAMP_FRAMES as readonly unknown[]).includes(f)
+/** Peringkat terbaik yang dibutuhkan untuk memakai frame juara: champ1 -> 1, champ2 -> 2, champ3 -> 3. */
+export const champFrameRank = (f: string): number => Number(f.slice(5))
 
 /** Fragmen SQL "Premium sedang aktif" untuk tabel users (alias opsional): flag permanen ATAU langganan belum habis. */
 export const isPremiumSql = (alias = ''): string => {

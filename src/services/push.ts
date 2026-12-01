@@ -115,6 +115,35 @@ export class PushService {
     return true
   }
 
+  /** Push massal & personal musim ini boleh dikirim? (FCM terpasang, push dinyalakan admin, klien siap) */
+  async ready(): Promise<boolean> {
+    if (!this.configured) return false
+    if (!(await this.settings()).enabled) return false
+    return !!(await this.init())
+  }
+
+  /** Season baru dimulai: siaran ke semua perangkat (topic `all`); teksnya dirangkai di app. */
+  async seasonStart(season: number): Promise<boolean> {
+    if (!(await this.ready())) return false
+    const m = await this.init()
+    if (!m) return false
+    await m.send({ topic: 'all', data: { type: 'seasonstart', season: String(season) }, android: { priority: 'high', ttl: 2 * 24 * 3600 * 1000 } })
+    return true
+  }
+
+  /** Season segera berakhir, personal ke `u_<id>`: peringkatmu, selisih XP untuk melewati yang di atas (0 = sudah #1), sisa hari. */
+  async seasonEnding(userId: number, season: number, rank: number, gap: number, daysLeft: number): Promise<boolean> {
+    if (!(await this.ready())) return false
+    const m = await this.init()
+    if (!m) return false
+    await m.send({
+      topic: `u_${userId}`,
+      data: { type: 'seasonend', season: String(season), rank: String(rank), gap: String(gap), days: String(daysLeft) },
+      android: { priority: 'high', ttl: 24 * 3600 * 1000 }
+    })
+    return true
+  }
+
   /**
    * Beri tahu pemilik pesan Global Chat bahwa ada yang membalasnya. Data-only ke topic pribadi `u_<id>` (app subscribe saat login);
    * teks notifikasinya dirangkai di app. Mengembalikan false bila push belum siap / dimatikan, melempar bila kirim gagal.

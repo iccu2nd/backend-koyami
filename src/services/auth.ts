@@ -3,7 +3,7 @@ import type { Pool } from 'pg'
 import type { Config } from '../config.js'
 import { MAX_AVATAR_BYTES, isJpeg } from '../core/util.js'
 import { levelFor, streakOf, type Streak } from '../core/xp.js'
-import { isPremiumSql } from '../core/premium.js'
+import { isChampFrame, isPremiumSql } from '../core/premium.js'
 import { USERNAME_MSG, USERNAME_RE, formatCooldown, signToken, slugUsername, verifyToken } from '../core/auth.js'
 import { AppError, ConflictError, NotConfiguredError, NotFoundError, UnauthorizedError, ValidationError } from '../core/errors.js'
 
@@ -85,12 +85,12 @@ const mutedUntilMs = (v: Date | string | null | undefined, now = Date.now()): nu
   return t > now ? t : 0
 }
 
-/** Tema & frame hanya tampil selama Premium aktif (datanya tetap tersimpan, aktif lagi saat diperpanjang). */
+/** Tema & frame hanya tampil selama Premium aktif (datanya tetap tersimpan, aktif lagi saat diperpanjang); frame juara season tetap tampil. */
 const profileStyle = (r: { premium?: boolean; theme?: string | null; frame?: string | null }) => {
   const on = r.premium === true
   return {
     theme: on ? r.theme ?? '' : '',
-    frame: on ? r.frame ?? '' : ''
+    frame: on || isChampFrame(r.frame) ? r.frame ?? '' : ''
   }
 }
 
