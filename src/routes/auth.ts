@@ -108,6 +108,7 @@ export const authRoutes: FastifyPluginAsync<{ auth: AuthService; storage?: Stora
       const user = await auth.me(req.headers.authorization)
       if ((req.query as { confirm: string }).confirm !== 'HAPUS') throw new ValidationError('Ketik HAPUS untuk mengonfirmasi')
       await auth.deleteAccount(user.id)
+      xp?.invalidate()
       reply200(reply)
       return { data: { ok: true } }
     }

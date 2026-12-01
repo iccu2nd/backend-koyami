@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from 'pg'
 import type { StoragePolicy } from './policy.js'
+import { seasonWindow } from '../../core/xp.js'
 
 export interface StepResult {
   step: string
@@ -80,7 +81,7 @@ export class StorageCleaner {
       await this.attempt(steps, 'storage_events', () =>
         this.simpleDelete(client, 'storage_events', "DELETE FROM storage_events WHERE (kind = 'sample' AND created_at < now() - interval '14 days') OR created_at < now() - interval '180 days'")
       )
-      await this.attempt(steps, 'xp_events', () => this.simpleDelete(client, 'xp_events', 'DELETE FROM xp_events WHERE day < CURRENT_DATE - $1::int', [policy.xpLedgerDays]))
+      await this.attempt(steps, 'xp_events', () => this.simpleDelete(client, 'xp_events', 'DELETE FROM xp_events WHERE day < LEAST(CURRENT_DATE - $1::int, $2::date - 3)', [policy.xpLedgerDays, seasonWindow().startDay]))
       await this.attempt(steps, 'cold_chapters', () => this.coldChapters(client, policy))
       await this.attempt(steps, 'stale_series', () => this.staleSeries(client, policy))
       if (opts.compact) await this.attempt(steps, 'reindex', () => this.reindex(client))

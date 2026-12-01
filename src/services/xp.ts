@@ -22,6 +22,12 @@ export class XpService {
     private readonly ownerEmails: string[] = []
   ) {}
 
+  /** Buang cache papan peringkat & 3 teratas (mis. setelah akun dihapus) supaya akun itu tidak tampil sampai cache kedaluwarsa. */
+  invalidate(): void {
+    this.boardCache.clear()
+    this.top = undefined
+  }
+
   /**
    * Beri XP bila belum pernah & kuota harian belum habis. Mengembalikan XP yang didapat (0 = tidak ada).
    * Premium aktif mendapat XP lebih besar (lihat PREMIUM_XP_MULT); kuota harian per jenis tetap sama untuk semua.
@@ -72,7 +78,7 @@ export class XpService {
   }
 
   /**
-   * Papan peringkat XP season (30 hari, ganti 00.00 WIB): jumlah XP dari buku besar `xp_events` pada season berjalan.
+   * Papan peringkat XP season (60 hari ≈ 2 bulan, ganti 00.00 WIB): jumlah XP dari buku besar `xp_events` pada season berjalan.
    * Seri skor: yang lebih dulu mencapai skor itu di atas. Akun yang diblokir tidak ikut. `meId` (opsional) → posisi peminta, walau di luar `limit`.
    * `scope = 'all'` → papan level sepanjang waktu (urut total XP = urut level), tanpa reset; lihat [computeAllTimeBoard].
    */
@@ -192,7 +198,7 @@ export class XpService {
   }
 }
 
-/** `season` = XP season berjalan (reset tiap 30 hari); `all` = level / total XP sepanjang waktu. */
+/** `season` = XP season berjalan (reset tiap 60 hari); `all` = level / total XP sepanjang waktu. */
 export type BoardScope = 'season' | 'all'
 
 interface RankEntry {

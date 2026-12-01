@@ -937,7 +937,7 @@ export class PgStore implements Store {
 
   /**
    * Atur XP/level user. Tepat satu dari: `xp` (nilai total), `level` (XP minimum level itu), `delta` (tambah/kurang).
-   * Hasil dibatasi 0..XP_MAX. Buku besar `xp_events` (papan peringkat mingguan) tidak diubah.
+   * Hasil dibatasi 0..XP_MAX. Buku besar `xp_events` (papan peringkat season) tidak diubah.
    */
   async adminSetXp(userId: number, p: { xp?: number; level?: number; delta?: number }, ownerEmails: string[] = []) {
     const given = [p.xp, p.level, p.delta].filter(v => v !== undefined).length

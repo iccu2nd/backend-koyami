@@ -230,7 +230,9 @@ describe('StorageCleaner', () => {
       return spy(sql, p)
     }
     await new StorageCleaner(poolOf(client), 200_000_000).run(policyFor('warning'))
-    assert.deepEqual(params, [[policyFor('warning').xpLedgerDays]])
+    assert.equal(params.length, 1)
+    assert.equal(params[0][0], policyFor('warning').xpLedgerDays)
+    assert.match(String(params[0][1]), /^\d{4}-\d{2}-\d{2}$/) // XP season berjalan tidak ikut terpangkas
     assert.ok(client.sql.every(s => !/UPDATE users/.test(s)))
   })
 

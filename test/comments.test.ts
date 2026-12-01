@@ -236,18 +236,18 @@ test('XpService: ledger (sekali per ref + batas harian) dan validasi laporan dar
   await assert.rejects(svc.report(7, 'bookmark', undefined), /Referensi/)
 })
 
-test('jendela season: 30 hari sejak 1 Des 2026 00.00 WIB, lalu season berikutnya', () => {
+test('jendela season: 60 hari sejak 1 Des 2026 00.00 WIB, lalu season berikutnya', () => {
   // 10 Des 2026 10.00 WIB -> season 1 (mulai 1 Des 00.00 WIB = 30 Nov 17:00 UTC)
   const w = seasonWindow(Date.parse('2026-12-10T03:00:00Z'))
   assert.equal(w.season, 1)
   assert.equal(w.startDay, '2026-12-01')
   assert.equal(new Date(w.startAt).toISOString(), '2026-11-30T17:00:00.000Z')
-  assert.equal(new Date(w.endAt).toISOString(), '2026-12-30T17:00:00.000Z')
-  // 31 Des 00.00 WIB tepat = awal season 2; semenit sebelumnya masih season 1
-  assert.deepEqual([seasonWindow(Date.parse('2026-12-30T17:00:00Z')).season, seasonWindow(Date.parse('2026-12-30T17:00:00Z')).startDay], [2, '2026-12-31'])
-  assert.equal(seasonWindow(Date.parse('2026-12-30T16:59:00Z')).season, 1)
-  assert.equal(seasonWindow(Date.parse('2027-01-29T16:59:00Z')).season, 2)
-  assert.equal(seasonWindow(Date.parse('2027-01-29T17:00:00Z')).startDay, '2027-01-30')
+  assert.equal(new Date(w.endAt).toISOString(), '2027-01-29T17:00:00.000Z')
+  // 30 Jan 00.00 WIB tepat = awal season 2; semenit sebelumnya masih season 1
+  assert.deepEqual([seasonWindow(Date.parse('2027-01-29T17:00:00Z')).season, seasonWindow(Date.parse('2027-01-29T17:00:00Z')).startDay], [2, '2027-01-30'])
+  assert.equal(seasonWindow(Date.parse('2027-01-29T16:59:00Z')).season, 1)
+  assert.equal(seasonWindow(Date.parse('2027-03-30T16:59:00Z')).season, 2)
+  assert.equal(seasonWindow(Date.parse('2027-03-30T17:00:00Z')).startDay, '2027-03-31') // season 3
   // sebelum season 1 dimulai tetap jatuh ke season 1
   assert.equal(seasonWindow(Date.parse('2026-11-18T03:00:00Z')).season, 1)
 })

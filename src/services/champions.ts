@@ -45,7 +45,7 @@ SELECT $3::int, $1::date, r.rank, r.user_id, r.wxp
 ON CONFLICT DO NOTHING`
 
 /**
- * Juara papan XP season. Tiap season baru (30 hari, 00.00 WIB) tiga teratas season sebelumnya dibekukan ke `season_winners`
+ * Juara papan XP season. Tiap season baru (60 hari ≈ 2 bulan, 00.00 WIB) tiga teratas season sebelumnya dibekukan ke `season_winners`
  * (aturan urutan sama dengan papan: XP terbanyak, seri = yang lebih dulu mencapainya, akun diblokir tidak ikut), lalu tiap juara
  * dikirimi push sekali. Aman dipanggil berulang: baris yang sudah ada tidak dicatat ulang dan push yang sudah terkirim tidak diulang.
  */

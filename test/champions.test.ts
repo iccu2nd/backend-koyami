@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { SeasonChampions } from '../src/services/champions.js'
 
 const log = { warn() {}, info() {}, error() {} } as any
-// 31 Des 2026 03:00 WIB = awal season 2 -> season yang baru selesai: season 1 (1-30 Des)
-const NOW = Date.parse('2026-12-31T03:00:00+07:00')
+// 30 Jan 2027 03:00 WIB = awal season 2 -> season yang baru selesai: season 1 (1 Des – 29 Jan, 60 hari)
+const NOW = Date.parse('2027-01-30T03:00:00+07:00')
 
 function fakePool(pending: any[] = []) {
   const calls: { sql: string; p: any[] }[] = []
@@ -34,7 +34,7 @@ test('finalize: membekukan season lalu sekali saja, lalu mengirim push ke tiap j
   assert.equal(r1.inserted, 3)
   assert.equal(r1.notified, 2)
   const ins = pool.calls.find(c => /INSERT INTO season_winners/.test(c.sql))!
-  assert.deepEqual(ins.p, ['2026-12-01', '2026-12-31', 1]) // [awal season 1, awal season 2)
+  assert.deepEqual(ins.p, ['2026-12-01', '2027-01-30', 1]) // [awal season 1, awal season 2)
   assert.deepEqual(sent, [[7, 1, 900, 1], [3, 2, 500, 1]])
   assert.equal(pool.calls.filter(c => /UPDATE season_winners SET notified_at/.test(c.sql)).length, 2)
 
@@ -69,10 +69,10 @@ test('history: hitungan per peringkat + juara terbaru dengan weekStart = awal se
     query: async (sql: string) =>
       /GROUP BY rank/.test(sql)
         ? { rows: [{ rank: 1, n: 2 }, { rank: 3, n: 1 }] }
-        : { rows: [{ season: 2, ws: '2026-12-31', rank: 1, season_xp: 900 }, { season: 1, ws: '2026-12-01', rank: 3, season_xp: 400 }] }
+        : { rows: [{ season: 2, ws: '2027-01-30', rank: 1, season_xp: 900 }, { season: 1, ws: '2026-12-01', rank: 3, season_xp: 400 }] }
   }
   const h = await new SeasonChampions(pool as any, log).history(7)
   assert.deepEqual([h.first, h.second, h.third], [2, 0, 1])
-  assert.equal(h.recent[0].weekStart, Date.parse('2026-12-30T17:00:00Z'))
+  assert.equal(h.recent[0].weekStart, Date.parse('2027-01-29T17:00:00Z'))
   assert.deepEqual(h.recent.map(r => [r.season, r.rank]), [[2, 1], [1, 3]])
 })

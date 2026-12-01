@@ -70,7 +70,7 @@ const DAY_MS = 86_400_000
 
 /** Season 1 mulai 1 Des 2026 00.00 WIB; tiap season berlangsung SEASON_DAYS hari, lalu langsung season berikutnya. */
 const SEASON_EPOCH = Date.UTC(2026, 11, 1)
-export const SEASON_DAYS = 30
+export const SEASON_DAYS = 60 // ± 2 bulan: cukup lama untuk bersaing, lalu otomatis ganti season
 
 interface SeasonWindow {
   /** Nomor season, mulai dari 1 */

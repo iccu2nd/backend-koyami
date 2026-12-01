@@ -26,6 +26,7 @@ const clock = { now: 1_700_000_000_000 }
 const cooldown = (u: any) => (u.changedAt ? Math.max(0, Math.ceil((u.changedAt + 7 * DAY - clock.now) / 1000)) : 0)
 function fakes() {
   const users: any[] = []
+  const scrubbed: number[] = [] // id akun yang salinan kutipannya di chat dibersihkan
   const pool = {
     async query(sql: string, p: any[] = []) {
       if (sql.startsWith('INSERT INTO users (username, email, google_sub)')) {
@@ -60,16 +61,27 @@ function fakes() {
         return { rows: [{ ...u, usernameCooldownSec: cooldown(u) }] }
       }
       if (sql.includes('FROM users u WHERE u.id = $1')) return { rows: users.filter(u => u.id === p[0]).map(u => ({ ...u, createdAt: new Date(1_700_000_000_000), commentCount: 3 })) }
+      if (sql.startsWith('UPDATE chat_messages SET reply_user')) {
+        scrubbed.push(p[0])
+        return { rows: [] }
+      }
       if (sql.startsWith('DELETE FROM users WHERE id = $1')) {
         const i = users.findIndex(u => u.id === p[0])
         if (i >= 0) users.splice(i, 1)
         return { rowCount: i >= 0 ? 1 : 0, rows: [] }
       }
+      if (sql.includes('AND avatar IS NULL')) {
+        const u = users.find(x => x.id === p[0])
+        if (!u || u.avatar) return { rows: [] }
+        u.avatar = p[1]
+        u.avatarV = (u.avatarV ?? 0) + 1
+        return { rows: [u] }
+      }
       if (sql.includes('WHERE id = $1')) return { rows: users.filter(u => u.id === p[0]).map(u => ({ ...u, usernameCooldownSec: cooldown(u) })) }
       throw new Error(`sql tak dikenal: ${sql}`)
     }
   }
-  return { users, pool }
+  return { users, scrubbed, pool }
 }
 const cfg = { jwtSecret: 'x', tokenTtlSec: 3600, googleClientId: '', ownerEmails: [] as string[] }
 const log = { warn() {}, error() {} }
@@ -92,6 +104,60 @@ test('login Google: buat akun, masuk lagi = akun sama, me()', async () => {
   assert.equal((await svc.me(`Bearer ${l.token}`)).username, 'budi')
   await assert.rejects(svc.me('Bearer palsu'), /Sesi tidak valid/)
   await assert.rejects(svc.google('bukan-email'), /Token Google tidak valid/)
+})
+
+// ---- foto profil awal dari akun Google ----
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6])
+function googleWithPicture(picture: string | undefined, image: () => Promise<any> = async () => ({ ok: true, arrayBuffer: async () => JPEG })) {
+  const imageCalls: string[] = []
+  const http = (async (url: string) => {
+    if (String(url).includes('tokeninfo')) {
+      const email = decodeURIComponent(String(url).split('id_token=')[1])
+      return { ok: true, json: async () => ({ iss: 'accounts.google.com', aud: 'cid', exp: String(Math.floor(Date.now() / 1000) + 600), email_verified: 'true', sub: `sub-${email}`, email, picture }) }
+    }
+    imageCalls.push(String(url))
+    return image()
+  }) as any
+  return { http, imageCalls }
+}
+
+test('login Google pertama kali: foto akun Google jadi foto profil (sekali saja)', async () => {
+  const f = fakes()
+  const g = googleWithPicture('https://lh3.googleusercontent.com/a/ABC=s96-c')
+  const svc = new AuthService(f.pool as any, { ...cfg, googleClientId: 'cid' }, log, g.http)
+  const r = await svc.google('budi@mail.com')
+  assert.equal(r.user.avatarV, 1)
+  assert.deepEqual(f.users[0].avatar, JPEG)
+  assert.deepEqual(g.imageCalls, ['https://lh3.googleusercontent.com/a/ABC=s384-c'])
+  const again = await svc.google('budi@mail.com') // masuk lagi: tidak diunduh ulang
+  assert.equal(again.user.avatarV, 1)
+  assert.equal(g.imageCalls.length, 1)
+})
+
+test('login Google: foto dari host lain / gagal diunduh / bukan JPEG diabaikan, login tetap berhasil', async () => {
+  for (const [picture, image] of [
+    ['https://evil.example.com/a.jpg', undefined],
+    ['http://lh3.googleusercontent.com/a/ABC=s96-c', undefined],
+    ['https://lh3.googleusercontent.com/a/ABC=s96-c', async () => { throw new Error('timeout') }],
+    ['https://lh3.googleusercontent.com/a/ABC=s96-c', async () => ({ ok: true, arrayBuffer: async () => Buffer.from('<html>') })],
+    ['https://lh3.googleusercontent.com/a/ABC=s96-c', async () => ({ ok: false })],
+    [undefined, undefined]
+  ] as [string | undefined, any][]) {
+    const f = fakes()
+    const g = googleWithPicture(picture, image)
+    const r = await new AuthService(f.pool as any, { ...cfg, googleClientId: 'cid' }, log, g.http).google('budi@mail.com')
+    assert.equal(r.user.username, 'budi')
+    assert.equal(r.user.avatarV, 0)
+  }
+})
+
+test('login Google: foto yang sudah ada tidak ditimpa', async () => {
+  const f = fakes()
+  f.users.push({ id: 1, username: 'budi', email: 'budi@mail.com', avatar: Buffer.from('lama'), avatarV: 3 })
+  const g = googleWithPicture('https://lh3.googleusercontent.com/a/ABC=s96-c')
+  const r = await new AuthService(f.pool as any, { ...cfg, googleClientId: 'cid' }, log, g.http).google('budi@mail.com') // tertaut lewat email
+  assert.equal(r.user.avatarV, 3)
+  assert.equal(f.users[0].avatar.toString(), 'lama')
 })
 
 test('login Google: email owner otomatis verified', async () => {
@@ -164,6 +230,7 @@ test('hapus akun: akun hilang, token lama tidak berlaku, hapus ulang ditolak', a
   const a = await svc.google('budi@mail.com')
   await svc.deleteAccount(a.user.id)
   assert.equal(f.users.length, 0)
+  assert.deepEqual(f.scrubbed, [a.user.id]) // kutipan akun ini di chat orang lain dibersihkan sebelum akun dihapus
   await assert.rejects(svc.me(`Bearer ${a.token}`), /Akun tidak ditemukan/)
   await assert.rejects(svc.deleteAccount(a.user.id), /Akun tidak ditemukan/)
 })

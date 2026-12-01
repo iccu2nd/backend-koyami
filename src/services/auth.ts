@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import type { Pool } from 'pg'
 import type { Config } from '../config.js'
+import { MAX_AVATAR_BYTES, isJpeg } from '../core/util.js'
 import { levelFor, streakOf, type Streak } from '../core/xp.js'
 import { isPremiumSql } from '../core/premium.js'
 import { USERNAME_MSG, USERNAME_RE, formatCooldown, signToken, slugUsername, verifyToken } from '../core/auth.js'
@@ -294,8 +295,18 @@ export class AuthService {
 
   // ------------------------------------------------------------------ hapus akun
 
-  /** Hapus akun permanen. Komentar, suara, dan riwayat XP ikut terhapus (ON DELETE CASCADE); tag "membalas" di balasan orang lain dikosongkan. */
+  /**
+   * Hapus akun permanen. Semua yang terikat akun ikut terhapus lewat ON DELETE CASCADE (komentar, suara, XP, streak, pustaka, riwayat baca,
+   * chat, pesanan premium, stiker, laporan, juara season, foto profil, dan baris akun itu sendiri); tag "membalas" di komentar orang lain dikosongkan.
+   * Satu hal yang tidak ikut CASCADE: balasan Global Chat milik orang lain menyimpan SALINAN nama + isi pesan yang dibalas (tanpa FK),
+   * jadi salinan itu dibersihkan dulu supaya nama & isi pesan akun yang dihapus tidak tertinggal.
+   */
   async deleteAccount(userId: number): Promise<void> {
+    await this.pool.query(
+      `UPDATE chat_messages SET reply_user = 'Akun dihapus', reply_body = 'Pesan dihapus', reply_user_id = NULL
+        WHERE reply_user_id = $1 OR reply_to IN (SELECT id FROM chat_messages WHERE user_id = $1)`,
+      [userId]
+    )
     const { rowCount } = await this.pool.query('DELETE FROM users WHERE id = $1', [userId])
     if (!rowCount) throw new UnauthorizedError('Akun tidak ditemukan')
   }
@@ -341,18 +352,60 @@ export class AuthService {
     }
     // 1) sudah pernah masuk dengan Google  2) email sama dengan akun yang ada (email Google terverifikasi) -> tautkan  3) buat baru
     let { rows } = await this.pool.query('SELECT ' + COLS + ' FROM users WHERE google_sub = $1', [t.sub])
+    let firstLogin = false // pertama kali masuk dengan Google (akun baru / akun lama yang baru ditautkan)
     if (!rows[0]) {
       rows = (await this.pool.query('UPDATE users SET google_sub = $1 WHERE lower(email) = lower($2) AND google_sub IS NULL RETURNING ' + COLS, [t.sub, t.email])).rows
+      firstLogin = !!rows[0]
     }
     if (!rows[0]) {
       rows = [await this.createSocial({ google_sub: t.sub, email: t.email }, slugUsername(t.email.split('@')[0]))]
+      firstLogin = true
     }
+    // Foto profil awal = foto akun Google (hanya sekali, tidak menimpa foto yang sudah ada; gagal = login tetap jalan).
+    if (firstLogin) rows[0] = await this.importGoogleAvatar(rows[0], t.picture)
     // Email owner (sudah diverifikasi Google di atas) -> centang verified. 
     if (!rows[0].verified && this.cfg.ownerEmails.includes(t.email.toLowerCase())) {
       const upd = await this.pool.query('UPDATE users SET verified = true WHERE id = $1 RETURNING ' + COLS, [rows[0].id])
       if (upd.rows[0]) rows = upd.rows
     }
     return this.issue(rows[0])
+  }
+
+  /** Unduh foto akun Google (klaim `picture`) sebagai JPEG <= 300 KB; null bila tidak ada / bukan dari Google / terlalu besar / gagal. */
+  private async fetchGooglePicture(picture: unknown): Promise<Buffer | null> {
+    if (typeof picture !== 'string') return null
+    let u: URL
+    try {
+      u = new URL(picture)
+    } catch {
+      return null
+    }
+    // Hanya host gambar Google: URL berasal dari token, tapi jangan pernah jadi jalan SSRF.
+    if (u.protocol !== 'https:' || !/(^|\.)googleusercontent\.com$/.test(u.hostname)) return null
+    const base = u.toString().replace(/=s\d+(-c)?$/, '')
+    for (const size of [384, 192]) {
+      const res = await this.http(`${base}=s${size}-c`, { signal: AbortSignal.timeout(4000) }).catch(() => null)
+      if (!res?.ok) return null
+      const img = Buffer.from(await res.arrayBuffer())
+      if (isJpeg(img) && img.length <= MAX_AVATAR_BYTES) return img
+    }
+    return null
+  }
+
+  private async importGoogleAvatar(row: Row, picture: unknown): Promise<Row> {
+    try {
+      const img = await this.fetchGooglePicture(picture)
+      if (!img) return row
+      // `avatar IS NULL`: tidak pernah menimpa foto yang sudah dipilih pengguna.
+      const { rows } = await this.pool.query(
+        "UPDATE users SET avatar = $2, avatar_mime = 'image/jpeg', avatar_v = avatar_v + 1 WHERE id = $1 AND avatar IS NULL RETURNING " + COLS,
+        [row.id, img]
+      )
+      return rows[0] ?? row
+    } catch (e) {
+      this.log.warn({ err: (e as Error).message }, 'foto Google gagal diimpor')
+      return row
+    }
   }
 
   /** Buat user dari login Google; username bentrok -> tambah angka acak. */

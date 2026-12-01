@@ -1,4 +1,4 @@
--- Juara papan XP season (Top 3), dibekukan saat season berganti (tiap 30 hari, 00.00 WIB) untuk season yang baru selesai.
+-- Juara papan XP season (Top 3), dibekukan saat season berganti (tiap 60 hari, 00.00 WIB) untuk season yang baru selesai.
 -- Menggantikan weekly_winners (tabel lama dibiarkan sebagai arsip, tidak dibaca lagi).
 CREATE TABLE IF NOT EXISTS season_winners (
   season      integer     NOT NULL,
