@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { formatCooldown, signToken, slugUsername, verifyToken } from '../src/core/auth.js'
+import { USERNAME_RE, formatCooldown, signToken, slugUsername, verifyToken } from '../src/core/auth.js'
 import { AuthService } from '../src/services/auth.js'
 
 test('token: valid, kedaluwarsa, dirusak, secret lain', () => {
@@ -273,4 +273,11 @@ test('sembunyikan "Sedang dibaca": tersimpan di akun dan terbaca di profil publi
   f.users[0].reading_hidden = true
   assert.equal((await svc.publicProfile(a.user.id)).readingHidden, true)
   assert.equal((await svc.updateProfile(a.user.id, { readingHidden: false })).readingHidden, false)
+})
+
+test('username boleh memakai spasi tunggal di tengah', () => {
+  assert.ok(USERNAME_RE.test('Budi Santoso'))
+  assert.ok(!USERNAME_RE.test(' budi'))
+  assert.ok(!USERNAME_RE.test('budi '))
+  assert.ok(!USERNAME_RE.test('bu  di'))
 })

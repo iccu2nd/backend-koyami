@@ -30,8 +30,8 @@ export function verifyToken(token: string, secret: string, now = Date.now()): { 
 }
 
 // ---- validasi input (pesan Indonesia, ditampilkan langsung di app) ----
-export const USERNAME_RE = /^[A-Za-z0-9_.]{3,20}$/
-export const USERNAME_MSG = 'Username 3–20 karakter: huruf, angka, titik, atau garis bawah'
+export const USERNAME_RE = /^(?=.{3,20}$)[A-Za-z0-9_.]+(?: [A-Za-z0-9_.]+)*$/
+export const USERNAME_MSG = 'Username 3–20 karakter: huruf, angka, spasi, titik, atau garis bawah'
 
 /** Username otomatis dari nama bebas (dari email): hanya karakter yang diizinkan, 3–20 karakter. */
 export function slugUsername(raw: string): string {
