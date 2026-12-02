@@ -52,6 +52,7 @@ export const BACKUP_TABLES: TableSpec[] = [
   { name: 'read_days', key: [{ col: 'user_id', type: 'integer' }, { col: 'day', type: 'date' }], page: 2000 },
   { name: 'reading_progress', key: [{ col: 'user_id', type: 'integer' }, { col: 'series_id', type: 'text' }], page: 500 },
   { name: 'user_library', key: [{ col: 'user_id', type: 'integer' }, { col: 'series_id', type: 'text' }], page: 200 },
+  { name: 'library_folders', key: [{ col: 'user_id', type: 'integer' }, { col: 'id', type: 'text' }], page: 500 },
   { name: 'announcements', key: [{ col: 'id', type: 'integer' }], page: 500, serial: 'id', identity: true },
   { name: 'push_settings', key: [{ col: 'id', type: 'smallint' }], page: 10 },
   { name: 'premium_orders', key: [{ col: 'id', type: 'text' }], page: 500, optional: true },
