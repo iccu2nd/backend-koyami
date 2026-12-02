@@ -16,6 +16,7 @@ import { authRoutes } from './routes/auth.js'
 import { catalogRoutes } from './routes/catalog.js'
 import { chatRoutes } from './routes/chat.js'
 import { commentRoutes } from './routes/comments.js'
+import { stickerRoutes } from './routes/stickers.js'
 import { libraryRoutes } from './routes/library.js'
 import { notificationRoutes } from './routes/notifications.js'
 import { premiumRoutes } from './routes/premium.js'
@@ -30,6 +31,7 @@ import { AnnouncementRepo } from './services/announcements.js'
 import { AuthService } from './services/auth.js'
 import { ChatService } from './services/chat.js'
 import { CommentService } from './services/comments.js'
+import { StickerService } from './services/stickers.js'
 import { LibraryService } from './services/library.js'
 import { NotificationService } from './services/notifications.js'
 import { PremiumService } from './services/premium.js'
@@ -149,6 +151,7 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
   const auth = new AuthService(pool, cfg.auth, log)
   const xp = new XpService(pool, cfg.auth.ownerEmails)
   const comments = new CommentService(pool, xp, cfg.auth.ownerEmails, push)
+  const stickers = new StickerService(pool)
   const chat = new ChatService(pool, cfg.auth.ownerEmails, xp, push)
   const champions = new SeasonChampions(pool, log, push)
   const reading = new ReadingService(pool)
@@ -194,6 +197,7 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
       await v1.register(seriesRoutes, { svc, auth })
       await v1.register(authRoutes, { auth, storage, xp })
       await v1.register(commentRoutes, { auth, comments })
+      await v1.register(stickerRoutes, { stickers })
       await v1.register(chatRoutes, { auth, chat })
       await v1.register(xpRoutes, { auth, xp })
       await v1.register(championRoutes, { champions, cronSecret: cfg.storage.cronSecret })
@@ -203,7 +207,7 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
       await v1.register(announcementRoutes, { repo: announcements })
       await v1.register(notificationRoutes, { auth, notifications: new NotificationService(pool) })
       await v1.register(storageRoutes, { auth, storage, adminToken: cfg.adminToken, cronSecret: cfg.storage.cronSecret })
-      await v1.register(adminRoutes, { auth, store, announcements, svc, push, adminToken: cfg.adminToken, ownerEmails: cfg.auth.ownerEmails })
+      await v1.register(adminRoutes, { auth, store, announcements, svc, push, stickers, adminToken: cfg.adminToken, ownerEmails: cfg.auth.ownerEmails })
     },
     { prefix: '/v1' }
   )

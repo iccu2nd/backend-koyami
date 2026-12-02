@@ -47,6 +47,7 @@ interface TableSpec {
 export const BACKUP_TABLES: TableSpec[] = [
   { name: 'users', key: [{ col: 'id', type: 'integer' }], page: 20, serial: 'id' },
   { name: 'comments', key: [{ col: 'id', type: 'bigint' }], page: 1000, serial: 'id' },
+  { name: 'stickers', key: [{ col: 'id', type: 'bigint' }], page: 500, serial: 'id' },
   { name: 'comment_votes', key: [{ col: 'comment_id', type: 'bigint' }, { col: 'user_id', type: 'integer' }], page: 2000 },
   { name: 'xp_events', key: [{ col: 'id', type: 'bigint' }], page: 2000, serial: 'id' },
   { name: 'read_days', key: [{ col: 'user_id', type: 'integer' }, { col: 'day', type: 'date' }], page: 2000 },

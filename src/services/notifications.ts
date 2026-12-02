@@ -57,12 +57,12 @@ export class NotificationService {
   async list(userId: number, limit = 50): Promise<NotificationPage> {
     const { rows } = await this.pool.query(
       `SELECT x.*, (SELECT notif_seen_at FROM users WHERE id = $1) AS seen, (SELECT info_seen_at FROM users WHERE id = $1) AS info_seen FROM (
-         SELECT 'reply' AS kind, 'r' || c.id AS id, c.created_at AS at, c.target, c.body AS text, c.id AS cid, c.parent_id AS pid,
+         SELECT 'reply' AS kind, 'r' || c.id AS id, c.created_at AS at, c.target, COALESCE(NULLIF(c.body, ''), '[stiker]') AS text, c.id AS cid, c.parent_id AS pid,
                 u.id AS uid, u.username, u.display_name, CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS avatar_v
            FROM comments c JOIN users u ON u.id = c.user_id
           WHERE ${REPLY_COND}
          UNION ALL
-         SELECT 'like', 'l' || v.comment_id || ':' || v.user_id, v.created_at, cm.target, cm.body, cm.id, cm.parent_id,
+         SELECT 'like', 'l' || v.comment_id || ':' || v.user_id, v.created_at, cm.target, COALESCE(NULLIF(cm.body, ''), '[stiker]'), cm.id, cm.parent_id,
                 u.id, u.username, u.display_name, CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END
            FROM comment_votes v JOIN comments cm ON cm.id = v.comment_id JOIN users u ON u.id = v.user_id
           WHERE cm.user_id = $1 AND v.user_id <> $1 AND v.value = 1 AND v.created_at IS NOT NULL

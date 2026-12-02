@@ -28,10 +28,11 @@ test('isJpeg memeriksa magic bytes', () => {
 function fakePool() {
   const rows: any[] = []
   const votes: { comment_id: number; user_id: number; value: number }[] = []
+  const stickers: Record<number, string> = { 7: 'https://cdn.example.com/a.gif' }
   const users: Record<number, { username: string; display_name?: string; xp?: number }> = { 1: { username: 'budi', xp: 100 }, 2: { username: 'andi', display_name: 'Andi S' } }
   let seq = 0
   const join = (c: any, viewer: number | null = null) => ({
-    id: c.id, body: c.body, created_at: c.created_at, parent_id: c.parent_id ?? null, uid: c.user_id,
+    id: c.id, body: c.body, sticker_url: c.sticker_url ?? null, created_at: c.created_at, parent_id: c.parent_id ?? null, uid: c.user_id,
     username: users[c.user_id].username, display_name: users[c.user_id].display_name, xp: users[c.user_id].xp ?? 0, avatar_v: 0,
     reply_to_name: c.reply_to_user_id ? (users[c.reply_to_user_id].display_name || users[c.reply_to_user_id].username) : null,
     likes: votes.filter(v => v.comment_id === c.id && v.value === 1).length,
@@ -43,8 +44,9 @@ function fakePool() {
     rows, votes,
     async query(sql: string, p: any[] = []) {
       if (sql.includes("interval '60 seconds'")) return { rows: [{ n: 0 }] }
+      if (sql.startsWith('SELECT url FROM stickers')) return { rows: stickers[p[0]] ? [{ url: stickers[p[0]] }] : [] }
       if (sql.startsWith('INSERT INTO comments')) {
-        const c = { id: ++seq, target: p[0], user_id: p[1], body: p[2], parent_id: p[3], reply_to_user_id: p[4], created_at: new Date(1_700_000_000_000 + seq) }
+        const c = { id: ++seq, target: p[0], user_id: p[1], body: p[2], parent_id: p[3], reply_to_user_id: p[4], sticker_url: p[5] ?? null, created_at: new Date(1_700_000_000_000 + seq) }
         rows.push(c)
         return { rows: [{ id: c.id }] }
       }
@@ -343,4 +345,21 @@ test('komentar: balasan memicu push ke yang dibalas, bukan ke diri sendiri; lapo
   await svc.report(2, top.id)
   assert.deepEqual([...reports], [`${top.id}:2`])
   await assert.rejects(svc.report(2, 9999), /tidak ditemukan/)
+})
+
+test('stiker: komentar boleh tanpa teks, URL diambil dari katalog, id asing ditolak, teks kosong tanpa stiker tetap ditolak', async () => {
+  const svc = new CommentService(fakePool() as any)
+  const t = 's:lumos:seri-1'
+  const only = await svc.add(1, t, '', null, 7)
+  assert.equal(only.body, '')
+  assert.equal(only.sticker, 'https://cdn.example.com/a.gif')
+  const withText = await svc.add(2, t, 'lucu', null, 7)
+  assert.equal(withText.body, 'lucu')
+  assert.equal(withText.sticker, 'https://cdn.example.com/a.gif')
+  const plain = await svc.add(1, t, 'biasa')
+  assert.equal(plain.sticker, null)
+  await assert.rejects(svc.add(1, t, '', null, 999), /Stiker tidak ditemukan/)
+  await assert.rejects(svc.add(1, t, '   '), /kosong/)
+  const page = await svc.list(t, 10)
+  assert.deepEqual(page.items.map(i => i.sticker), [null, 'https://cdn.example.com/a.gif', 'https://cdn.example.com/a.gif'])
 })

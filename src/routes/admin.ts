@@ -6,6 +6,7 @@ import { NotFoundError, ValidationError } from '../core/errors.js'
 import type { ScraperService } from '../services/scraper.js'
 import { tokenMatches } from './announcements.js'
 import type { PushService } from '../services/push.js'
+import type { StickerService } from '../services/stickers.js'
 
 /** Panel admin: hanya akun owner (email di OWNER_EMAILS). Kontrol penuh data komik & user. */
 export const adminRoutes: FastifyPluginAsync<{
@@ -14,9 +15,10 @@ export const adminRoutes: FastifyPluginAsync<{
   announcements: AnnouncementRepo
   svc: ScraperService
   push: PushService
+  stickers: StickerService
   adminToken?: string
   ownerEmails?: string[]
-}> = async (app, { auth, store, announcements, svc, push, adminToken = '', ownerEmails = [] }) => {
+}> = async (app, { auth, store, announcements, svc, push, stickers, adminToken = '', ownerEmails = [] }) => {
   const guard = async (req: { headers: { authorization?: string } }) => {
     await auth.requireOwner(req.headers.authorization)
   }
@@ -414,6 +416,29 @@ export const adminRoutes: FastifyPluginAsync<{
     async req => {
       if (!(await store.adminDeleteComment(req.params.id))) throw new NotFoundError('Komentar tidak ditemukan')
       return { data: { deleted: true } }
+    }
+  )
+
+  // ---- stiker komentar (hanya URL; hanya owner) ----
+  app.post<{ Body: { url: string } }>(
+    '/admin/stickers',
+    {
+      config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+      schema: { hide: true, body: { type: 'object', required: ['url'], properties: { url: { type: 'string', maxLength: 600 } } } }
+    },
+    async (req, reply) => {
+      const admin = await auth.requireOwner(req.headers.authorization)
+      void reply.code(201)
+      return { data: await stickers.add(admin.id, req.body.url) }
+    }
+  )
+
+  app.delete<{ Params: { id: number } }>(
+    '/admin/stickers/:id',
+    { onRequest: guard, config: strict, schema: { hide: true, params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } }, required: ['id'] } } },
+    async req => {
+      await stickers.remove(req.params.id)
+      return { data: { ok: true } }
     }
   )
 

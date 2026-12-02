@@ -1002,7 +1002,7 @@ export class PgStore implements Store {
     }
     params.push(opts.limit, opts.offset)
     const { rows } = await this.pool.query<Row>(
-      `SELECT c.id, c.target, c.body, c.parent_id AS "parentId", c.created_at AS "createdAt",
+      `SELECT c.id, c.target, c.body, c.sticker_url AS sticker, c.parent_id AS "parentId", c.created_at AS "createdAt",
               u.id AS "userId", u.username, u.display_name AS "displayName",
               CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS "avatarV"
          FROM comments c JOIN users u ON u.id = c.user_id ${w}
@@ -1013,7 +1013,7 @@ export class PgStore implements Store {
     return {
       total: cnt[0]?.n ?? 0,
       items: rows.map(r => ({
-        id: Number(r.id), target: String(r.target), body: String(r.body), parentId: r.parentId == null ? null : Number(r.parentId),
+        id: Number(r.id), target: String(r.target), body: String(r.body), sticker: (r.sticker as string | null) ?? null, parentId: r.parentId == null ? null : Number(r.parentId),
         createdAt: new Date(r.createdAt as string).getTime(), userId: Number(r.userId), username: String(r.username),
         displayName: (r.displayName as string | null) ?? '', avatarV: Number(r.avatarV ?? 0)
       }))
@@ -1030,7 +1030,7 @@ export class PgStore implements Store {
     const comment = kind === 'comment'
     const { rows } = await this.pool.query<Row>(
       comment
-        ? `SELECT c.id, c.target, c.body, c.parent_id AS "parentId", c.created_at AS "createdAt", r.n AS reports, r.last AS "lastAt",
+        ? `SELECT c.id, c.target, c.body, c.sticker_url AS sticker, c.parent_id AS "parentId", c.created_at AS "createdAt", r.n AS reports, r.last AS "lastAt",
                   u.id AS "userId", u.username, u.display_name AS "displayName", CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS "avatarV"
              FROM (SELECT comment_id AS id, count(*)::int AS n, max(created_at) AS last FROM comment_reports GROUP BY comment_id) r
              JOIN comments c ON c.id = r.id JOIN users u ON u.id = c.user_id
@@ -1048,7 +1048,7 @@ export class PgStore implements Store {
     return {
       total: cnt[0]?.n ?? 0,
       items: rows.map(r => ({
-        id: Number(r.id), kind, target: String(r.target ?? ''), body: String(r.body), parentId: r.parentId == null ? null : Number(r.parentId),
+        id: Number(r.id), kind, target: String(r.target ?? ''), body: String(r.body), sticker: (r.sticker as string | null) ?? null, parentId: r.parentId == null ? null : Number(r.parentId),
         createdAt: new Date(r.createdAt as string).getTime(), reports: Number(r.reports), lastAt: new Date(r.lastAt as string).getTime(),
         userId: Number(r.userId), username: String(r.username), displayName: (r.displayName as string | null) ?? '', avatarV: Number(r.avatarV ?? 0)
       }))

@@ -114,14 +114,14 @@ export const commentRoutes: FastifyPluginAsync<{ auth: AuthService; comments: Co
   app.post(
     '/comments',
     {
-      schema: { tags: ['comments'], summary: 'Kirim komentar atau balasan (`parentId` = id komentar yang dibalas) — wajib login', body: { type: 'object', required: ['target', 'body'], properties: { target: { type: 'string', maxLength: 330 }, body: { type: 'string', maxLength: 4000 }, parentId: { type: ['integer', 'null'], minimum: 1 } } } },
+      schema: { tags: ['comments'], summary: 'Kirim komentar atau balasan (`parentId` = id komentar yang dibalas; `stickerId` = stiker dari `GET /stickers`, teks boleh kosong bila ada stiker) — wajib login', body: { type: 'object', required: ['target'], properties: { target: { type: 'string', maxLength: 330 }, body: { type: 'string', maxLength: 4000, default: '' }, parentId: { type: ['integer', 'null'], minimum: 1 }, stickerId: { type: ['integer', 'null'], minimum: 1 } } } },
       config: limit(10)
     },
     async (req, reply) => {
       const user = await auth.me(req.headers.authorization)
       assertNotMuted(user)
-      const b = req.body as { target: string; body: string; parentId?: number | null }
-      const item = await comments.add(user.id, b.target, b.body, b.parentId)
+      const b = req.body as { target: string; body?: string; parentId?: number | null; stickerId?: number | null }
+      const item = await comments.add(user.id, b.target, b.body ?? '', b.parentId, b.stickerId)
       void reply.header('cache-control', 'no-store')
       // `me` = akun terbaru (XP/level setelah komentar) supaya app tak perlu request tambahan
       return { data: item, me: await auth.me(req.headers.authorization) }

@@ -20,6 +20,8 @@ interface CommentItem {
   myVote: number
   /** jumlah balasan (hanya relevan untuk komentar teratas) */
   replyCount: number
+  /** URL stiker (https) bila komentar ini memuat stiker; null bila tidak */
+  sticker: string | null
   /** `topRank`: 1-3 bila penulis juara papan XP season (tag emas/perak/perunggu); tidak ada = bukan juara */
   user: { id: number; username: string; displayName: string; avatarV: number; level: number; verified: boolean; isOwner: boolean; premium: boolean; topRank?: number }
 }
@@ -37,12 +39,13 @@ const toItem = (r: any, ownerEmails: string[] = []): CommentItem => {
   dislikes: Number(r.dislikes ?? 0),
   myVote: Number(r.my_vote ?? 0),
   replyCount: Number(r.reply_count ?? 0),
+  sticker: r.sticker_url ? String(r.sticker_url) : null,
   user: { id: Number(r.uid), username: r.username, displayName: r.display_name ?? '', avatarV: Number(r.avatar_v ?? 0), level: levelFor(Number(r.xp ?? 0)).level, verified: (r.verified === true || isOwner) && r.verified_hidden !== true, isOwner, premium: r.premium === true }
   }
 }
 
 /** Kolom komentar + penulis + jumlah like/dislike/balasan + suara pemirsa (`viewer` = placeholder id pemirsa, mis. '$4'). */
-const select = (viewer: string) => `SELECT c.id, c.target, c.body, c.created_at, c.parent_id, u.id AS uid, u.username, u.email, u.display_name, u.xp, u.verified, ${isPremiumSql('u')} AS premium, u.verified_hidden,
+const select = (viewer: string) => `SELECT c.id, c.target, c.body, c.sticker_url, c.created_at, c.parent_id, u.id AS uid, u.username, u.email, u.display_name, u.xp, u.verified, ${isPremiumSql('u')} AS premium, u.verified_hidden,
                 CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS avatar_v,
                 COALESCE(NULLIF(ru.display_name, ''), ru.username) AS reply_to_name,
                 (SELECT count(*)::int FROM comment_votes v WHERE v.comment_id = c.id AND v.value = 1) AS likes,
@@ -115,9 +118,17 @@ export class CommentService {
    * Kirim komentar, atau balasan bila `replyToId` diisi. Membalas sebuah balasan tetap menempel ke komentar teratasnya
    * dan menyimpan siapa yang dibalas (tampil sebagai "Membalas …").
    */
-  async add(userId: number, target: unknown, body: unknown, replyToId?: number | null): Promise<CommentItem> {
+  async add(userId: number, target: unknown, body: unknown, replyToId?: number | null, stickerId?: number | null): Promise<CommentItem> {
     const t = checkTarget(target)
-    const text = cleanComment(body)
+    // Stiker dipilih dari katalog lewat id; URL yang disimpan diambil dari katalog (klien tidak bisa menyelipkan URL sendiri).
+    let stickerUrl: string | null = null
+    if (stickerId != null) {
+      const { rows: sr } = await this.pool.query('SELECT url FROM stickers WHERE id = $1', [stickerId])
+      if (!sr[0]) throw new ValidationError('Stiker tidak ditemukan')
+      stickerUrl = String(sr[0].url)
+    }
+    // Komentar berisi stiker boleh tanpa teks.
+    const text = stickerUrl && !String(body ?? '').trim() ? '' : cleanComment(body)
     const recent = await this.pool.query("SELECT count(*)::int AS n FROM comments WHERE user_id = $1 AND created_at > now() - interval '60 seconds'", [userId])
     if (Number(recent.rows[0]?.n ?? 0) >= MAX_COMMENTS_PER_MINUTE) throw new AppError(429, 'RATE_LIMITED', 'Terlalu cepat, tunggu sebentar sebelum berkomentar lagi')
     let parentId: number | null = null
@@ -135,7 +146,7 @@ export class CommentService {
         replyToUser = Number(p.user_id)
       }
     }
-    const { rows } = await this.pool.query('INSERT INTO comments (target, user_id, body, parent_id, reply_to_user_id) VALUES ($1, $2, $3, $4, $5) RETURNING id', [t, userId, text, parentId, replyToUser])
+    const { rows } = await this.pool.query('INSERT INTO comments (target, user_id, body, parent_id, reply_to_user_id, sticker_url) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id', [t, userId, text, parentId, replyToUser, stickerUrl])
     await this.xp?.award(userId, 'comment', String(rows[0].id)).catch(() => 0)
     const full = await this.pool.query(`${select('$2')} WHERE c.id = $1`, [rows[0].id, userId])
     const item = (await withTopRank(this.xp, [this.item(full.rows[0])]))[0]
@@ -153,7 +164,7 @@ export class CommentService {
       }
       to.delete(from)
       const name = item.user.displayName || item.user.username
-      await Promise.all([...to].map(uid => this.push!.commentReply(uid, name, item.body, target, item.id).catch(() => false)))
+      await Promise.all([...to].map(uid => this.push!.commentReply(uid, name, item.body.trim() ? item.body : '[stiker]', target, item.id).catch(() => false)))
     } catch {}
   }
 
