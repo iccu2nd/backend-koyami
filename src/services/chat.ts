@@ -26,6 +26,7 @@ export interface ChatReplyRef {
 export interface ChatItem {
   id: number
   body: string
+  sticker: string | null
   createdAt: number
   /** null = pesan biasa */
   replyTo: ChatReplyRef | null
@@ -33,20 +34,20 @@ export interface ChatItem {
   user: { id: number; username: string; displayName: string; avatarV: number; level: number; verified: boolean; isOwner: boolean; premium: boolean; topRank?: number }
 }
 
-const SELECT = `SELECT m.id, m.body, m.created_at, m.reply_to, m.reply_user, m.reply_body,
+const SELECT = `SELECT m.id, m.body, m.sticker_url, m.created_at, m.reply_to, m.reply_user, m.reply_body,
                 COALESCE(m.reply_user_id, (SELECT q.user_id FROM chat_messages q WHERE q.id = m.reply_to)) AS reply_uid, u.id AS uid, u.username, u.email, u.display_name, u.xp, u.verified, ${isPremiumSql('u')} AS premium, u.verified_hidden,
                 CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS avatar_v
                 FROM chat_messages m JOIN users u ON u.id = m.user_id`
 
 /** Rapikan pesan: buang karakter kontrol, maks. 1 baris kosong beruntun, wajib 1–500 karakter. */
-export function cleanChat(raw: unknown): string {
+export function cleanChat(raw: unknown, allowEmpty = false): string {
   const s = String(raw ?? '')
     .replace(/\r\n?/g, '\n')
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
-  if (!s) throw new ValidationError('Pesan tidak boleh kosong')
+  if (!s && !allowEmpty) throw new ValidationError('Pesan tidak boleh kosong')
   if (s.length > MAX_CHAT) throw new ValidationError(`Pesan terlalu panjang (maks. ${MAX_CHAT} karakter)`)
   return s
 }
@@ -70,6 +71,7 @@ export class ChatService {
     return {
       id: Number(r.id),
       body: r.body,
+      sticker: r.sticker_url ? String(r.sticker_url) : null,
       createdAt: new Date(r.created_at).getTime(),
       replyTo: r.reply_to != null ? { id: Number(r.reply_to), userName: r.reply_user ?? '', body: r.reply_body ?? '', userId: Number(r.reply_uid ?? 0) } : null,
       user: {
@@ -86,8 +88,14 @@ export class ChatService {
   }
 
   /** Kirim pesan, lalu langsung hapus semua pesan yang lebih lama dari `CHAT_KEEP` terbaru (tabel tak pernah membengkak). */
-  async add(userId: number, body: unknown, replyToId?: number | null): Promise<ChatItem> {
-    const text = cleanChat(body)
+  async add(userId: number, body: unknown, replyToId?: number | null, stickerId?: number | null): Promise<ChatItem> {
+    let stickerUrl: string | null = null
+    if (stickerId != null) {
+      const { rows: sr } = await this.pool.query('SELECT url FROM stickers WHERE id = $1', [stickerId])
+      if (!sr[0]) throw new ValidationError('Stiker tidak ditemukan')
+      stickerUrl = String(sr[0].url)
+    }
+    const text = cleanChat(body, !!stickerUrl)
     const recent = await this.pool.query("SELECT count(*)::int AS n FROM chat_messages WHERE user_id = $1 AND created_at > now() - interval '10 seconds'", [userId])
     if (Number(recent.rows[0]?.n ?? 0) >= BURST) throw new AppError(429, 'RATE_LIMITED', 'Terlalu cepat, tunggu sebentar sebelum mengirim lagi')
     // Kutipan diambil dari pesan asli saat ini; bila pesan itu sudah dihapus/dipangkas, balasan ditolak.
@@ -96,11 +104,11 @@ export class ChatService {
       const q = await this.pool.query(`${SELECT} WHERE m.id = $1`, [replyToId])
       if (!q.rows[0]) throw new NotFoundError('Pesan yang dibalas sudah tidak ada')
       const it = this.item(q.rows[0])
-      reply = { id: it.id, userName: it.user.displayName || it.user.username, body: it.body.replace(/\s+/g, ' ').slice(0, QUOTE_LEN), userId: it.user.id }
+      reply = { id: it.id, userName: it.user.displayName || it.user.username, body: (it.body || (it.sticker ? 'Stiker' : '')).replace(/\s+/g, ' ').slice(0, QUOTE_LEN), userId: it.user.id }
     }
     const { rows } = await this.pool.query(
-      'INSERT INTO chat_messages (user_id, body, reply_to, reply_user, reply_body, reply_user_id) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
-      [userId, text, reply?.id ?? null, reply?.userName ?? null, reply?.body ?? null, reply?.userId ?? null]
+      'INSERT INTO chat_messages (user_id, body, reply_to, reply_user, reply_body, reply_user_id, sticker_url) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id',
+      [userId, text, reply?.id ?? null, reply?.userName ?? null, reply?.body ?? null, reply?.userId ?? null, stickerUrl]
     )
     // Pemangkasan tak boleh menggagalkan pengiriman; bila gagal, list() tetap hanya memberi 50 dan pangkas berikutnya menyusul.
     await this.pool
@@ -110,7 +118,7 @@ export class ChatService {
     const item = (await withTopRank(this.xp, [this.item(full.rows[0])]))[0]
     // Beri tahu yang dibalas lewat push (bukan membalas diri sendiri). Fire-and-forget: gagal kirim push tak boleh menggagalkan pesan.
     if (reply && reply.userId > 0 && reply.userId !== userId) {
-      void this.push?.chatReply(reply.userId, item.user.displayName || item.user.username, item.body, item.id).catch(() => {})
+      void this.push?.chatReply(reply.userId, item.user.displayName || item.user.username, item.body || 'Stiker', item.id).catch(() => {})
     }
     return item
   }

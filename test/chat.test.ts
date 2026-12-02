@@ -3,19 +3,20 @@ import { test } from 'node:test'
 import { CHAT_KEEP, ChatService, cleanChat } from '../src/services/chat.js'
 
 function fakePool() {
-  const rows: { id: number; user_id: number; body: string; created_at: Date; reply_to?: number | null; reply_user?: string | null; reply_body?: string | null; reply_user_id?: number | null }[] = []
+  const rows: { id: number; user_id: number; body: string; created_at: Date; reply_to?: number | null; reply_user?: string | null; reply_body?: string | null; reply_user_id?: number | null; sticker_url?: string | null }[] = []
   const users: Record<number, any> = { 1: { username: 'budi', xp: 100, email: 'own@x.id' }, 2: { username: 'andi', display_name: 'Andi S' } }
   const reports = new Set<string>()
   let seq = 0
   let now = 1_700_000_000_000
-  const join = (c: any) => ({ id: c.id, body: c.body, created_at: c.created_at, reply_to: c.reply_to, reply_user: c.reply_user, reply_body: c.reply_body, reply_uid: c.reply_user_id, uid: c.user_id, username: users[c.user_id].username, email: users[c.user_id].email,
+  const join = (c: any) => ({ id: c.id, body: c.body, sticker_url: c.sticker_url, created_at: c.created_at, reply_to: c.reply_to, reply_user: c.reply_user, reply_body: c.reply_body, reply_uid: c.reply_user_id, uid: c.user_id, username: users[c.user_id].username, email: users[c.user_id].email,
     display_name: users[c.user_id].display_name, xp: users[c.user_id].xp ?? 0, avatar_v: 0 })
   return {
     rows, reports, tick: (ms: number) => (now += ms),
     async query(sql: string, p: any[] = []) {
       if (sql.includes("interval '10 seconds'")) return { rows: [{ n: rows.filter(r => r.user_id === p[0] && r.created_at.getTime() > now - 10_000).length }] }
+      if (sql.startsWith('SELECT url FROM stickers')) return { rows: p[0] === 9 ? [{ url: 'https://x.id/s.webp' }] : [] }
       if (sql.startsWith('INSERT INTO chat_messages')) {
-        const r = { id: ++seq, user_id: p[0], body: p[1], created_at: new Date(now), reply_to: p[2], reply_user: p[3], reply_body: p[4], reply_user_id: p[5] }
+        const r = { id: ++seq, user_id: p[0], body: p[1], created_at: new Date(now), reply_to: p[2], reply_user: p[3], reply_body: p[4], reply_user_id: p[5], sticker_url: p[6] }
         rows.push(r)
         return { rows: [{ id: r.id }] }
       }
@@ -122,4 +123,14 @@ test('chat: lapor pesan sekali per pelapor, pesan yang sudah tidak ada ditolak',
   await svc.report(2, a.id)
   assert.deepEqual([...pool.reports], [`${a.id}:2`])
   await assert.rejects(svc.report(2, 9999), /tidak ditemukan/)
+})
+
+test('chat: stiker tanpa teks boleh, stiker tak dikenal ditolak', async () => {
+  const pool = fakePool()
+  const svc = new ChatService(pool as any)
+  const m = await svc.add(1, '', null, 9)
+  assert.equal(m.sticker, 'https://x.id/s.webp')
+  assert.equal(m.body, '')
+  await assert.rejects(() => svc.add(1, '', null, 8), /Stiker/)
+  await assert.rejects(() => svc.add(1, ''), /kosong/)
 })
