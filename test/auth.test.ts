@@ -17,6 +17,7 @@ test('token: valid, kedaluwarsa, dirusak, secret lain', () => {
 
 test('slug username dari email', () => {
   assert.equal(slugUsername('Budi Santoso!'), 'BudiSantoso')
+  assert.equal(slugUsername('budi_santoso.99'), 'budisantoso99')
   assert.ok(slugUsername('!!').length >= 3)
 })
 
@@ -210,8 +211,8 @@ test('profil: ganti nama bebas, username sekali per 7 hari', async () => {
   await assert.rejects(svc.updateProfile(a.user.id, { username: 'ANDI' }), /sudah dipakai/)
   const same = await svc.updateProfile(a.user.id, { username: 'budi' })
   assert.equal(same.usernameCooldownSec, 0) // sama persis: bukan penggantian
-  const changed = await svc.updateProfile(a.user.id, { username: 'budi_baru' })
-  assert.equal(changed.username, 'budi_baru')
+  const changed = await svc.updateProfile(a.user.id, { username: 'budibaru' })
+  assert.equal(changed.username, 'budibaru')
   assert.equal(changed.usernameCooldownSec, 7 * 86400)
 
   // selama cooldown ditolak (429) dengan sisa waktu; nama tetap bisa diganti
@@ -275,9 +276,14 @@ test('sembunyikan "Sedang dibaca": tersimpan di akun dan terbaca di profil publi
   assert.equal((await svc.updateProfile(a.user.id, { readingHidden: false })).readingHidden, false)
 })
 
-test('username boleh memakai spasi tunggal di tengah', () => {
-  assert.ok(USERNAME_RE.test('Budi Santoso'))
+test('username hanya huruf dan angka, tanpa spasi atau simbol', () => {
+  assert.ok(USERNAME_RE.test('Budi123'))
+  assert.ok(!USERNAME_RE.test('Budi Santoso'))
   assert.ok(!USERNAME_RE.test(' budi'))
   assert.ok(!USERNAME_RE.test('budi '))
-  assert.ok(!USERNAME_RE.test('bu  di'))
+  assert.ok(!USERNAME_RE.test('budi_baru'))
+  assert.ok(!USERNAME_RE.test('budi.baru'))
+  assert.ok(!USERNAME_RE.test('budi!'))
+  assert.ok(!USERNAME_RE.test('bu'))
+  assert.ok(!USERNAME_RE.test('a'.repeat(21)))
 })
