@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { cleanStickerUrl, StickerService, MAX_STICKERS } from '../src/services/stickers.js'
+import { cleanStickerUrl, StickerService, MAX_STICKERS, verifyStickerImage } from '../src/services/stickers.js'
 
 test('URL stiker: hanya https berbentuk domain publik, dinormalkan', () => {
   assert.equal(cleanStickerUrl('  https://media.tenor.com/abc/x.gif  '), 'https://media.tenor.com/abc/x.gif')
@@ -40,7 +40,7 @@ function fakePool() {
 
 test('katalog stiker: tambah, duplikat ditolak, terbaru dulu, cache dibuang saat berubah, hapus', async () => {
   const pool = fakePool()
-  const svc = new StickerService(pool as any, 60_000)
+  const svc = new StickerService(pool as any, 60_000, async () => {})
   const a = await svc.add(1, 'https://cdn.example.com/a.gif')
   const b = await svc.add(1, 'https://cdn.example.com/b.png')
   await assert.rejects(svc.add(1, 'https://cdn.example.com/a.gif'), /sudah ada/)
@@ -53,4 +53,27 @@ test('katalog stiker: tambah, duplikat ditolak, terbaru dulu, cache dibuang saat
   assert.equal(pool.selects, 2)
   await assert.rejects(svc.remove(a.id), /tidak ditemukan/)
   assert.ok(MAX_STICKERS >= 100)
+})
+
+const fakeFetch = (status: number, headers: Record<string, string>) => (async () => new Response(null, { status, headers })) as unknown as typeof fetch
+
+test('verifikasi gambar stiker: tolak halaman HTML, 403 hotlink, terlalu besar, link Discord kedaluwarsa', async () => {
+  await verifyStickerImage('https://cdn.example.com/a.gif', fakeFetch(206, { 'content-type': 'image/gif', 'content-range': 'bytes 0-0/1000' }))
+  await assert.rejects(verifyStickerImage('https://x.com/p', fakeFetch(200, { 'content-type': 'text/html' })), /bukan file gambar/)
+  await assert.rejects(verifyStickerImage('https://x.com/a.png', fakeFetch(403, {})), /HTTP 403/)
+  await assert.rejects(verifyStickerImage('https://x.com/a.svg', fakeFetch(200, { 'content-type': 'image/svg+xml' })), /SVG/)
+  await assert.rejects(verifyStickerImage('https://x.com/a.png', fakeFetch(206, { 'content-type': 'image/png', 'content-range': 'bytes 0-0/9000000' })), /terlalu besar/)
+  await assert.rejects(verifyStickerImage('https://cdn.discordapp.com/a/b.png?ex=1&is=2&hm=3', fakeFetch(200, { 'content-type': 'image/png' })), /Discord/)
+})
+
+test('cek katalog: melaporkan stiker rusak', async () => {
+  const pool = fakePool()
+  let strict = false
+  const svc = new StickerService(pool as any, 0, async u => { if (strict && u.includes('bad')) throw new Error('rusak') })
+  await svc.add(1, 'https://cdn.example.com/ok.png')
+  await svc.add(1, 'https://cdn.example.com/bad.png')
+  strict = true
+  const r = await svc.check()
+  assert.equal(r.total, 2)
+  assert.deepEqual(r.broken.map(b => b.url), ['https://cdn.example.com/bad.png'])
 })

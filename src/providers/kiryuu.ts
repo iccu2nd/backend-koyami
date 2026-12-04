@@ -515,13 +515,35 @@ const PAGE_BAD = /googleusercontent|blogger\.com|gravatar|\/avatar|\/logos?[-_./
 const dirOf = (u: string) => u.split(/[?#]/)[0].replace(/\/[^/]*$/, '')
 const IMG_ATTRS = ['data-src', 'data-lazy-src', 'data-original', 'data-url', 'data-cfsrc', 'src']
 
-function tagImages(html: string): string[] {
+/** Banner iklan = `<a href="situs-luar"><img></a>`. Dibuang sebelum mencari gambar halaman supaya tidak ikut terhitung. */
+function stripAds(html: string): string {
+  const host = new URL(BASE).hostname.replace(/^www\./, '')
+  return html.replace(/<a\b[^>]*>\s*<img\b[^>]*>\s*<\/a>/gi, m => {
+    let h = ''
+    try {
+      h = new URL(decode(attr(m, 'href') ?? ''), BASE + '/').hostname.replace(/^www\./, '')
+    } catch {}
+    return h && h !== host && !h.endsWith(`.${host}`) ? '' : m
+  })
+}
+
+/** Gambar halaman asli ada di dalam `<section data-image-data>`; iklan header/banner berada di luarnya. */
+function readerImages(html: string): string[] {
+  const start = html.search(/<section\b[^>]*\bdata-image-data\b[^>]*>/i)
+  if (start < 0) return []
+  const end = html.indexOf('</section>', start)
+  const slice = html.slice(start, end < 0 ? undefined : end)
+  return [...new Set(tagImages(slice, true))]
+}
+
+function tagImages(html: string, inReader = false): string[] {
   const out: string[] = []
   for (const tag of html.match(/<img\b[^>]*>/gi) ?? []) {
     if (/kiryuu/i.test(attr(tag, 'alt') ?? '')) continue
     const srcset = attr(tag, 'srcset')?.split(',').map(x => x.trim().split(/\s+/)[0])
     const u = [...IMG_ATTRS.map(n => attr(tag, n)), srcset?.[0]].map(abs).find(x => x && !PAGE_BAD.test(x) && (IMG_EXT.test(x) || /\/(?:kuma|uploads?|images?|cdn|storage|chapter)/i.test(x)))
-    if (u) out.push(u)
+    // GIF hampir selalu banner iklan; halaman komik bertipe jpg/png/webp/avif.
+    if (u && (inReader || !/\.gif(?:[?#]|$)/i.test(u))) out.push(u)
   }
   return out
 }
@@ -555,9 +577,12 @@ function altPageImages(html: string): string[] {
   return [...new Map(rows.sort((a, b) => a.n - b.n).map(r => [r.u, r.u])).values()]
 }
 
-function pageImages(html: string): string[] {
-  const alt = altPageImages(html)
+function pageImages(raw: string): string[] {
+  const alt = altPageImages(raw)
   if (alt.length >= 2) return alt
+  const reader = readerImages(raw)
+  if (reader.length) return reader
+  const html = stripAds(raw)
   const fromTags = mainGroup(tagImages(html))
   if (fromTags.length >= 3) return fromTags
   const fromScript = mainGroup(scriptImages(html))

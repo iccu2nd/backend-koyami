@@ -433,6 +433,16 @@ export const adminRoutes: FastifyPluginAsync<{
     }
   )
 
+  app.get(
+    '/admin/stickers/check',
+    { config: { rateLimit: { max: 6, timeWindow: '1 minute' } }, schema: { hide: true } },
+    async (req, reply) => {
+      await auth.requireOwner(req.headers.authorization)
+      void reply.header('cache-control', 'no-store')
+      return { data: await stickers.check() }
+    }
+  )
+
   app.delete<{ Params: { id: number } }>(
     '/admin/stickers/:id',
     { onRequest: guard, config: strict, schema: { hide: true, params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } }, required: ['id'] } } },

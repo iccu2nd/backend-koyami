@@ -34,10 +34,44 @@ export function cleanStickerUrl(raw: unknown): string {
   return href
 }
 
+const MAX_STICKER_BYTES = 3 * 1024 * 1024
+
+/**
+ * Pastikan URL benar-benar gambar yang bisa dimuat TANPA Referer/cookie, persis seperti yang dilakukan app pembaca.
+ * Penyebab stiker "kelihatan di sebagian user saja": link halaman (bukan file gambar), hotlink-protection (403 tanpa Referer),
+ * link bertanda tangan yang kedaluwarsa (Discord `?ex=&hm=`), atau file terlalu besar. Tidak ada yang disimpan di server.
+ */
+export async function verifyStickerImage(url: string, fetchFn: typeof fetch = fetch): Promise<void> {
+  const u = new URL(url)
+  if (/(^|\.)discord(app)?\.(com|net)$/.test(u.hostname) && (u.searchParams.has('ex') || u.searchParams.has('hm') || u.searchParams.has('is')))
+    throw new ValidationError('Link Discord bertanda tangan akan kedaluwarsa; pakai link gambar permanen (mis. Tenor/Giphy/hosting sendiri)')
+  let res: Response
+  try {
+    res = await fetchFn(url, {
+      headers: { 'user-agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126 Mobile Safari/537.36', accept: 'image/*,*/*;q=0.5', range: 'bytes=0-0' },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(7000)
+    })
+  } catch {
+    throw new ValidationError('Gambar stiker tidak bisa diakses (timeout / host tidak merespons)')
+  }
+  await res.body?.cancel().catch(() => {})
+  if (res.status !== 200 && res.status !== 206) throw new ValidationError(`Gambar stiker ditolak host (HTTP ${res.status}); kemungkinan hotlink dilarang atau link mati`)
+  const type = (res.headers.get('content-type') ?? '').toLowerCase()
+  if (!type.startsWith('image/')) throw new ValidationError('URL itu bukan file gambar langsung (content-type bukan image/*); pakai link langsung ke .png/.webp/.gif')
+  if (type.includes('svg')) throw new ValidationError('SVG tidak didukung untuk stiker; pakai png/webp/gif')
+  const total = Number(res.headers.get('content-range')?.match(/\/(\d+)$/)?.[1] ?? res.headers.get('content-length') ?? 0)
+  if (total > MAX_STICKER_BYTES) throw new ValidationError(`Gambar stiker terlalu besar (${(total / 1048576).toFixed(1)} MB, maks. 3 MB)`)
+}
+
 /** Katalog stiker: baca publik (ringan, di-cache singkat), tambah/hapus khusus admin (route yang menjaga). */
 export class StickerService {
   private cache: { at: number; items: StickerItem[] } | null = null
-  constructor(private readonly pool: Pool, private readonly ttlMs = 30_000) {}
+  constructor(
+    private readonly pool: Pool,
+    private readonly ttlMs = 30_000,
+    private readonly verify: (url: string) => Promise<void> = verifyStickerImage
+  ) {}
 
   private bust() {
     this.cache = null
@@ -55,6 +89,7 @@ export class StickerService {
 
   async add(adminId: number, url: unknown): Promise<StickerItem> {
     const clean = cleanStickerUrl(url)
+    await this.verify(clean)
     const n = Number((await this.pool.query('SELECT count(*)::int AS n FROM stickers')).rows[0]?.n ?? 0)
     if (n >= MAX_STICKERS) throw new AppError(409, 'LIMIT', `Katalog penuh (maks. ${MAX_STICKERS} stiker)`)
     const { rows } = await this.pool.query('INSERT INTO stickers (url, created_by) VALUES ($1, $2) ON CONFLICT (url) DO NOTHING RETURNING id, url', [clean, adminId])
@@ -67,5 +102,21 @@ export class StickerService {
     const { rowCount } = await this.pool.query('DELETE FROM stickers WHERE id = $1', [id])
     if (!rowCount) throw new NotFoundError('Stiker tidak ditemukan')
     this.bust()
+  }
+
+  /** Periksa semua stiker di katalog; kembalikan yang rusak (untuk dibersihkan admin). Komentar lama menyimpan salinan URL sendiri. */
+  async check(): Promise<{ total: number; broken: { id: number; url: string; reason: string }[] }> {
+    const items = await this.list()
+    const broken: { id: number; url: string; reason: string }[] = []
+    for (let i = 0; i < items.length; i += 8) {
+      await Promise.all(
+        items.slice(i, i + 8).map(it =>
+          this.verify(it.url).catch((e: Error) => {
+            broken.push({ id: it.id, url: it.url, reason: e.message })
+          })
+        )
+      )
+    }
+    return { total: items.length, broken: broken.sort((a, b) => b.id - a.id) }
   }
 }
