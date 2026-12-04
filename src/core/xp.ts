@@ -2,7 +2,7 @@
 
 export const XP_RULES = {
   /** membaca chapter (sekali per chapter) */
-  read: { xp: 10, perDay: 20 },
+  read: { xp: 40, perDay: 50 },
   /** komentar atau balasan */
   comment: { xp: 5, perDay: 10 },
   /** menambah seri ke pustaka (sekali per seri) */
@@ -18,15 +18,9 @@ export const CLIENT_KINDS = ['read', 'bookmark', 'daily'] as const
 
 export const MAX_LEVEL = 10000
 
-/**
- * XP yang dibutuhkan untuk naik dari level L ke L+1 (k = L-1): 20 + 5k + k²/8 (bilangan bulat).
- * Awal-awal sangat murah, makin tinggi makin mahal:
- * L1→2: 20 · L5→6: 42 · L10→11: 75 · L20→21: 160 · L50→51: 565 · L100→101: 1.740.
- * Total XP: Lv. 10 = 384 · Lv. 50 = 11.604 · Lv. 100 = 66.035 · Lv. 10.000 ≈ 41,9 miliar.
- */
 export const levelCost = (level: number): number => {
   const k = Math.max(0, Math.floor(level) - 1)
-  return 20 + 5 * k + Math.floor((k * k) / 8)
+  return k < 499 ? 20 + k : 600 + Math.floor(((k - 499) * 3) / 2)
 }
 
 /** CUM[L] = total XP minimum untuk mencapai level L (CUM[1] = 0). Dihitung sekali; semua pencarian level O(log n). */
