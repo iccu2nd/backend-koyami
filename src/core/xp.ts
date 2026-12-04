@@ -18,9 +18,16 @@ export const CLIENT_KINDS = ['read', 'bookmark', 'daily'] as const
 
 export const MAX_LEVEL = 10000
 
+/** Biaya naik level: Lv.1→2 = 20 XP, Lv.50→51 = 300 XP, lalu naik pelan (akar kuadrat) supaya level tinggi berat tapi tetap masuk akal. */
+const COST_START = 20
+const COST_AT_50 = 300
+const COST_RAMP = 1.6 // >1: awal landai, makin dekat Lv.50 makin menanjak
+const COST_TAIL = 0.5 // setelah Lv.50: biaya ∝ (level/50)^0.5
+
 export const levelCost = (level: number): number => {
-  const k = Math.max(0, Math.floor(level) - 1)
-  return k < 499 ? 20 + k : 600 + Math.floor(((k - 499) * 3) / 2)
+  const l = Math.max(1, Math.floor(level))
+  if (l <= 50) return Math.round(COST_START + (COST_AT_50 - COST_START) * Math.pow((l - 1) / 49, COST_RAMP))
+  return Math.round(COST_AT_50 * Math.pow(l / 50, COST_TAIL))
 }
 
 /** CUM[L] = total XP minimum untuk mencapai level L (CUM[1] = 0). Dihitung sekali; semua pencarian level O(log n). */

@@ -212,8 +212,12 @@ test('kurva level: awal murah, makin tinggi makin mahal, konsisten dengan levelF
   assert.equal(levelFor(total).level, 10)
   assert.equal(levelFor(total - 1).level, 9)
   assert.equal(levelFor(-5).level, 1)
-  // aktivitas ringan sudah cukup untuk naik cepat di awal: 4 chapter (40 XP) = level 2; level 10 hanya 384 XP
+  // aktivitas ringan sudah cukup untuk naik cepat di awal: 4 chapter (40 XP) = level 2; level 10 = 235 XP; Lv.50 ≈ 6.100 XP
   assert.equal(levelFor(XP_RULES.read.xp).level, 2)
+  // makin tinggi makin berat tapi tidak melonjak: Lv.50→51 = 300 XP, Lv.500 ≈ 950 XP/level
+  assert.equal(levelCost(50), 300)
+  for (let l = 50; l < 2000; l += 50) assert.ok(levelCost(l + 50) > levelCost(l))
+  assert.ok(levelCost(500) < 1000 && levelCost(10000) < 5000)
 })
 
 test('XpService: ledger (sekali per ref + batas harian) dan validasi laporan dari app', async () => {
