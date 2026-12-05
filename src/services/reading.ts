@@ -50,6 +50,22 @@ export class ReadingService {
     )
   }
 
+  async setFavorite(userId: number, seriesId: string, on: boolean): Promise<void> {
+    parseId(seriesId)
+    if (!on) return void (await this.pool.query('DELETE FROM favorites WHERE user_id = $1 AND series_id = $2', [userId, seriesId]))
+    await this.pool.query('INSERT INTO favorites (user_id, series_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [userId, seriesId])
+  }
+  async favorites(userId: number, own = false) {
+    const { rows } = await this.pool.query(
+      `SELECT f.series_id, COALESCE(s.title, '') AS title, COALESCE(s.cover, '') AS cover, split_part(f.series_id, ':', 1) AS provider
+         FROM favorites f
+         LEFT JOIN series s ON s.provider = split_part(f.series_id, ':', 1) AND s.ref = substr(f.series_id, position(':' in f.series_id) + 1)
+        WHERE f.user_id = $1 AND ($2::boolean OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = f.user_id AND u.reading_hidden))
+        ORDER BY f.created_at DESC`,
+      [userId, own]
+    )
+    return { items: rows.map((r: any) => ({ seriesId: String(r.series_id), title: String(r.title), cover: String(r.cover), provider: String(r.provider) })) }
+  }
   /** Daftar baca seorang pengguna, terbaru dulu; lanjut dengan `before` = `readAt` item terakhir yang sudah dimuat. */
   async list(userId: number, limit = 30, before?: number): Promise<{ hasMore: boolean; items: ReadingItem[] }> {
     const n = clampLimit(limit)

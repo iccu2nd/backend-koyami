@@ -33,6 +33,7 @@ WHERE EXISTS (SELECT 1 FROM chapters c WHERE c.series_id = s.id)
   AND NOT EXISTS (SELECT 1 FROM series_views v WHERE v.series_id = s.id AND v.day > CURRENT_DATE - $1::int)
   AND NOT EXISTS (SELECT 1 FROM user_library ul WHERE ul.series_id = s.provider || ':' || s.ref)
   AND NOT EXISTS (SELECT 1 FROM reading_progress rp WHERE rp.series_id = s.provider || ':' || s.ref)
+  AND NOT EXISTS (SELECT 1 FROM favorites fv WHERE fv.series_id = s.provider || ':' || s.ref)
   AND (s.detail_fetched_at IS NULL OR s.detail_fetched_at < now() - make_interval(days => $2::int))
 LIMIT $3`
 
@@ -43,6 +44,7 @@ WHERE s.last_seen_at < now() - make_interval(days => $1::int)
   AND NOT EXISTS (SELECT 1 FROM series_views v WHERE v.series_id = s.id)
   AND NOT EXISTS (SELECT 1 FROM user_library ul WHERE ul.series_id = s.provider || ':' || s.ref)
   AND NOT EXISTS (SELECT 1 FROM reading_progress rp WHERE rp.series_id = s.provider || ':' || s.ref)
+  AND NOT EXISTS (SELECT 1 FROM favorites fv WHERE fv.series_id = s.provider || ':' || s.ref)
 LIMIT $2`
 
 const chunk = <T>(items: T[], size: number): T[][] => {

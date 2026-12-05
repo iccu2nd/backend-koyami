@@ -52,4 +52,31 @@ export const readingRoutes: FastifyPluginAsync<{ auth: AuthService; reading: Rea
       return { data: await reading.list((req.params as { id: number }).id, q.limit ?? 30, q.before) }
     }
   )
+  app.put(
+    '/favorites',
+    {
+      schema: { tags: ['reading'], summary: 'Tambah/hapus favorit — wajib login', body: { type: 'object', required: ['seriesId', 'on'], properties: { seriesId: { type: 'string', maxLength: 330 }, on: { type: 'boolean' } } } },
+      config: limit(60)
+    },
+    async (req, reply) => {
+      const user = await auth.me(req.headers.authorization)
+      const b = req.body as { seriesId: string; on: boolean }
+      await reading.setFavorite(user.id, b.seriesId, b.on)
+      void reply.header('cache-control', 'no-store')
+      return { data: { ok: true } }
+    }
+  )
+  app.get('/favorites', { schema: { tags: ['reading'], summary: 'Favorit milik akun — wajib login' }, config: limit(90) }, async (req, reply) => {
+    const user = await auth.me(req.headers.authorization)
+    void reply.header('cache-control', 'no-store')
+    return { data: await reading.favorites(user.id, true) }
+  })
+  app.get(
+    '/users/:id/favorites',
+    { schema: { tags: ['reading'], summary: 'Favorit seorang pengguna (publik)', params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } } } }, config: limit(90) },
+    async (req, reply) => {
+      void reply.header('cache-control', 'no-store')
+      return { data: await reading.favorites((req.params as { id: number }).id) }
+    }
+  )
 }
