@@ -2,14 +2,14 @@ import type { Pool } from 'pg'
 import { originsFor, type CommentOrigin } from './origins.js'
 
 interface NotificationItem {
-  /** unik per kejadian: `r<id balasan>` atau `l<id komentar>:<id penyuka>` */
+  /** unik per kejadian: `r<id balasan>`, `l<id komentar>:<id penyuka>` atau `f<id pengirim>` (permintaan teman yang belum dijawab) */
   id: string
-  kind: 'reply' | 'like'
+  kind: 'reply' | 'like' | 'friend'
   /** epoch ms */
   at: number
   /** lebih baru dari `seenAt` */
   unread: boolean
-  /** `s:<id seri>` / `c:<id chapter>` — tempat komentarnya berada */
+  /** `s:<id seri>` / `c:<id chapter>` — tempat komentarnya berada; kosong untuk kind `friend` */
   target: string
   /** komentar yang dituju: reply = balasan barunya; like = komentar kita yang disukai */
   commentId: number
@@ -66,6 +66,11 @@ export class NotificationService {
                 u.id, u.username, u.display_name, CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END
            FROM comment_votes v JOIN comments cm ON cm.id = v.comment_id JOIN users u ON u.id = v.user_id
           WHERE cm.user_id = $1 AND v.user_id <> $1 AND v.value = 1 AND v.created_at IS NOT NULL
+         UNION ALL
+         SELECT 'friend', 'f' || fr.requester, fr.created_at, '', '', 0, NULL::bigint,
+                u.id, u.username, u.display_name, CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END
+           FROM friendships fr JOIN users u ON u.id = fr.requester
+          WHERE NOT fr.accepted AND fr.requester <> $1 AND (fr.user_a = $1 OR fr.user_b = $1)
        ) x ORDER BY x.at DESC LIMIT $2`,
       [userId, limit]
     )
@@ -79,7 +84,7 @@ export class NotificationService {
       seen = r.rows[0] ? new Date(r.rows[0].notif_seen_at).getTime() : 0
       infoSeen = r.rows[0] ? new Date(r.rows[0].info_seen_at).getTime() : 0
     }
-    const origins = await originsFor(this.pool, rows.map(r => String(r.target)))
+    const origins = await originsFor(this.pool, rows.filter(r => r.kind !== 'friend').map(r => String(r.target)))
     return {
       seenAt: seen,
       infoSeenAt: infoSeen,
@@ -87,7 +92,7 @@ export class NotificationService {
         const at = new Date(r.at).getTime()
         return {
           id: String(r.id),
-          kind: r.kind === 'like' ? 'like' : 'reply',
+          kind: r.kind === 'like' ? 'like' : r.kind === 'friend' ? 'friend' : 'reply',
           at,
           unread: at > seen,
           target: String(r.target),
@@ -95,19 +100,20 @@ export class NotificationService {
           parentId: r.pid == null ? null : Number(r.pid),
           text: snip(r.text),
           actor: { id: Number(r.uid), username: r.username, displayName: r.display_name ?? '', avatarV: Number(r.avatar_v ?? 0) },
-          origin: origins.get(String(r.target))
+          origin: r.kind === 'friend' ? undefined : origins.get(String(r.target))
         } as NotificationItem
       })
     }
   }
 
-  /** Jumlah belum dibaca: balasan + like (sejak `notif_seen_at`) dan pengumuman aktif (sejak `info_seen_at`). */
+  /** Jumlah belum dibaca: balasan + like + permintaan teman baru (sejak `notif_seen_at`) dan pengumuman aktif (sejak `info_seen_at`). */
   async unreadCount(userId: number): Promise<UnreadCount> {
     const { rows } = await this.pool.query(
       `SELECT (
          (SELECT count(*) FROM comments c WHERE c.created_at > u.notif_seen_at AND ${REPLY_COND.replace(/\$1/g, 'u.id')})
        + (SELECT count(*) FROM comment_votes v JOIN comments cm ON cm.id = v.comment_id
            WHERE v.created_at > u.notif_seen_at AND v.value = 1 AND v.user_id <> u.id AND cm.user_id = u.id)
+       + (SELECT count(*) FROM friendships fr WHERE NOT fr.accepted AND fr.requester <> u.id AND (fr.user_a = u.id OR fr.user_b = u.id) AND fr.created_at > u.notif_seen_at)
        )::int AS notif,
        (SELECT count(*) FROM announcements a WHERE a.active AND (a.expires_at IS NULL OR a.expires_at > now()) AND a.created_at > u.info_seen_at)::int AS info
        FROM users u WHERE u.id = $1`,

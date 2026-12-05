@@ -37,13 +37,23 @@ export const friendRoutes: FastifyPluginAsync<{ auth: AuthService; friends: Frie
     }
   )
 
+  app.get(
+    '/friends/:id/read',
+    { schema: { tags: ['friends'], summary: 'Id pesan terakhirmu yang sudah dibaca teman', params }, config: { rateLimit: { max: 120, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      const me = await auth.me(req.headers.authorization)
+      void reply.header('cache-control', 'private, no-store')
+      return { data: { readUpTo: await friends.readUpTo(me.id, Number((req.params as { id: number }).id)) } }
+    }
+  )
+
   app.post(
     '/friends/:id/messages',
-    { schema: { tags: ['friends'], summary: 'Kirim pesan ke teman', params, body: { type: 'object', required: ['body'], additionalProperties: false, properties: { body: { type: 'string', minLength: 1, maxLength: 500 } } } }, config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    { schema: { tags: ['friends'], summary: 'Kirim pesan ke teman (1–500 karakter; `stickerId` = stiker dari `GET /stickers`, teks boleh kosong bila ada stiker)', params, body: { type: 'object', additionalProperties: false, properties: { body: { type: 'string', maxLength: 500, default: '' }, stickerId: { type: 'integer', minimum: 1, nullable: true } } } }, config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
     async (req, reply) => {
       const me = await auth.me(req.headers.authorization)
       void reply.header('cache-control', 'no-store')
-      return { data: await friends.send(me.id, Number((req.params as { id: number }).id), (req.body as { body: string }).body) }
+      return { data: await friends.send(me.id, Number((req.params as { id: number }).id), (req.body as { body?: string; stickerId?: number | null }).body ?? '', (req.body as { stickerId?: number | null }).stickerId) }
     }
   )
 }

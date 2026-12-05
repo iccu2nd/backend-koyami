@@ -3,14 +3,18 @@ import { AppError, NotFoundError, ValidationError } from '../core/errors.js'
 
 export type FriendStatus = 'self' | 'none' | 'incoming' | 'outgoing' | 'friends'
 export interface FriendState { status: FriendStatus; count: number }
+/** Pengirim push untuk permintaan pertemanan baru (diimplementasi PushService). */
+export interface FriendRequestNotifier {
+  friendRequest(userId: number, fromId: number, fromName: string): Promise<boolean>
+}
 export interface Friend { id: number; username: string; displayName: string; avatarV: number; unread?: number }
-export interface DirectMessage { id: number; mine: boolean; body: string; at: number }
+export interface DirectMessage { id: number; mine: boolean; body: string; at: number; read: boolean; sticker: string | null }
 
 const pair = (a: number, b: number) => (a < b ? [a, b] : [b, a])
 const toFriend = (r: Record<string, unknown>): Friend => ({ id: Number(r.id), username: String(r.username), displayName: String(r.display_name ?? ''), avatarV: Number(r.avatar_v ?? 0), unread: Number(r.unread ?? 0) })
 
 export class FriendService {
-  constructor(private readonly pool: Pool) {}
+  constructor(private readonly pool: Pool, private readonly push?: FriendRequestNotifier) {}
 
   async state(me: number, other: number): Promise<FriendState> {
     const [rel, total] = await Promise.all([
@@ -24,14 +28,25 @@ export class FriendService {
 
   async add(me: number, other: number): Promise<FriendState> {
     if (me === other) throw new ValidationError('Tidak bisa berteman dengan diri sendiri')
-    const found = await this.pool.query('SELECT 1 FROM users WHERE id = $1', [other])
+    const found = await this.pool.query('SELECT username, display_name FROM users WHERE id = $1', [other])
     if (!found.rows[0]) throw new NotFoundError('Pengguna tidak ditemukan')
-    await this.pool.query(
-      `INSERT INTO friendships (user_a, user_b, requester) VALUES ($1, $2, $3)
-       ON CONFLICT (user_a, user_b) DO UPDATE SET accepted = true WHERE friendships.requester <> EXCLUDED.requester`,
-      [...pair(me, other), me]
-    )
+    const [a, b] = pair(me, other)
+    // Baris baru = permintaan baru (kirim notifikasi); baris dari pihak lain yang belum diterima = diterima sekarang.
+    const ins = await this.pool.query('INSERT INTO friendships (user_a, user_b, requester) VALUES ($1, $2, $3) ON CONFLICT (user_a, user_b) DO NOTHING RETURNING 1', [a, b, me])
+    if (ins.rows[0]) this.notifyRequest(me, other)
+    else await this.pool.query('UPDATE friendships SET accepted = true WHERE user_a = $1 AND user_b = $2 AND requester <> $3 AND NOT accepted', [a, b, me])
     return this.state(me, other)
+  }
+
+  /** Fire-and-forget: gagal kirim push tak boleh menggagalkan permintaan pertemanan. */
+  private notifyRequest(from: number, to: number): void {
+    if (!this.push) return
+    void (async () => {
+      const { rows } = await this.pool.query('SELECT username, display_name FROM users WHERE id = $1', [from])
+      const u = rows[0]
+      if (!u) return
+      await this.push!.friendRequest(to, from, String(u.display_name || u.username))
+    })().catch(() => {})
   }
 
   async remove(me: number, other: number): Promise<FriendState> {
@@ -39,16 +54,20 @@ export class FriendService {
     return this.state(me, other)
   }
 
-  async list(me: number): Promise<{ friends: Friend[]; incoming: Friend[] }> {
+  async list(me: number): Promise<{ friends: Friend[]; incoming: Friend[]; outgoing: Friend[] }> {
     const { rows } = await this.pool.query(
-      `SELECT u.id, u.username, u.display_name, CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS avatar_v, f.accepted,
+      `SELECT u.id, u.username, u.display_name, CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS avatar_v, f.accepted, f.requester,
               (SELECT count(*)::int FROM direct_messages d WHERE d.receiver = $1 AND d.sender = u.id AND NOT d.read) AS unread
          FROM friendships f JOIN users u ON u.id = CASE WHEN f.user_a = $1 THEN f.user_b ELSE f.user_a END
-        WHERE (f.user_a = $1 OR f.user_b = $1) AND (f.accepted OR f.requester <> $1)
+        WHERE f.user_a = $1 OR f.user_b = $1
         ORDER BY f.created_at DESC LIMIT 500`,
       [me]
     )
-    return { friends: rows.filter(r => r.accepted).map(toFriend), incoming: rows.filter(r => !r.accepted).map(toFriend) }
+    return {
+      friends: rows.filter(r => r.accepted).map(toFriend),
+      incoming: rows.filter(r => !r.accepted && Number(r.requester) !== me).map(toFriend),
+      outgoing: rows.filter(r => !r.accepted && Number(r.requester) === me).map(toFriend)
+    }
   }
 
   private async requireFriend(me: number, other: number): Promise<void> {
@@ -59,22 +78,36 @@ export class FriendService {
   async messages(me: number, other: number, after = 0, before = 0): Promise<DirectMessage[]> {
     await this.requireFriend(me, other)
     const { rows } = await this.pool.query(
-      `SELECT id, sender, body, created_at FROM direct_messages
+      `SELECT id, sender, body, created_at, read, sticker_url FROM direct_messages
         WHERE LEAST(sender, receiver) = $1 AND GREATEST(sender, receiver) = $2 AND id > $3 AND ($4::bigint = 0 OR id < $4)
         ORDER BY id ${after > 0 ? 'ASC' : 'DESC'} LIMIT 50`,
       [...pair(me, other), after, before]
     )
     const last = rows.reduce((m, r) => Math.max(m, Number(r.id)), 0)
     if (last) await this.pool.query('UPDATE direct_messages SET read = true WHERE receiver = $1 AND sender = $2 AND NOT read AND id <= $3', [me, other, last])
-    const list = rows.map((r: Record<string, unknown>) => ({ id: Number(r.id), mine: Number(r.sender) === me, body: String(r.body), at: new Date(r.created_at as string).getTime() }))
+    const list = rows.map((r: Record<string, unknown>) => ({ id: Number(r.id), mine: Number(r.sender) === me, body: String(r.body), at: new Date(r.created_at as string).getTime(), read: r.read === true, sticker: r.sticker_url ? String(r.sticker_url) : null }))
     return after > 0 ? list : list.reverse()
   }
 
-  async send(me: number, other: number, body: unknown): Promise<DirectMessage> {
+  async send(me: number, other: number, body: unknown, stickerId?: number | null): Promise<DirectMessage> {
     const text = typeof body === 'string' ? body.trim() : ''
-    if (!text || text.length > 500) throw new ValidationError('Pesan 1–500 karakter')
+    if (text.length > 500) throw new ValidationError('Pesan maksimal 500 karakter')
+    let sticker: string | null = null
+    if (stickerId != null) {
+      const { rows: sr } = await this.pool.query('SELECT url FROM stickers WHERE id = $1', [stickerId])
+      if (!sr[0]) throw new ValidationError('Stiker tidak ditemukan')
+      sticker = String(sr[0].url)
+    }
+    if (!text && !sticker) throw new ValidationError('Pesan 1–500 karakter')
     await this.requireFriend(me, other)
-    const { rows } = await this.pool.query('INSERT INTO direct_messages (sender, receiver, body) VALUES ($1, $2, $3) RETURNING id, created_at', [me, other, text])
-    return { id: Number(rows[0].id), mine: true, body: text, at: new Date(rows[0].created_at as string).getTime() }
+    const { rows } = await this.pool.query('INSERT INTO direct_messages (sender, receiver, body, sticker_url) VALUES ($1, $2, $3, $4) RETURNING id, created_at', [me, other, text, sticker])
+    return { id: Number(rows[0].id), mine: true, body: text, at: new Date(rows[0].created_at as string).getTime(), read: false, sticker }
+  }
+
+  /** Id pesan terakhir milikmu yang sudah dibaca temanmu (0 = belum ada); dipakai app untuk centang "dibaca". */
+  async readUpTo(me: number, other: number): Promise<number> {
+    await this.requireFriend(me, other)
+    const { rows } = await this.pool.query('SELECT COALESCE(max(id), 0)::bigint AS n FROM direct_messages WHERE sender = $1 AND receiver = $2 AND read', [me, other])
+    return Number(rows[0]?.n ?? 0)
   }
 }

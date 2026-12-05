@@ -180,6 +180,24 @@ export class PushService {
     return true
   }
 
+  /**
+   * Beri tahu seseorang bahwa ada yang mengirim permintaan pertemanan. Data-only ke topic pribadi `u_<id>`;
+   * teks notifikasinya dirangkai di app, ketuk = buka halaman permintaan teman. Mengembalikan false bila push belum siap / dimatikan.
+   */
+  async friendRequest(userId: number, fromId: number, fromName: string): Promise<boolean> {
+    if (!this.configured) return false
+    const st = await this.settings()
+    if (!st.enabled) return false
+    const m = await this.init()
+    if (!m) return false
+    await m.send({
+      topic: `u_${userId}`,
+      data: { type: 'friendreq', name: fromName.slice(0, 40), fromId: String(fromId) },
+      android: { priority: 'high', ttl: 3 * 24 * 3600 * 1000 }
+    })
+    return true
+  }
+
   /** Kirim notifikasi manual ke semua perangkat. Melempar Error berpesan jelas bila push belum siap / dimatikan. */
   async broadcast(p: { title: string; body: string; seriesId?: string | null }): Promise<void> {
     if (!this.configured) throw new Error('FIREBASE_SERVICE_ACCOUNT belum diisi di server')
