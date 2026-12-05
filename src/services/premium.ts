@@ -1,10 +1,11 @@
 import type { Pool } from 'pg'
 import { AppError, ValidationError } from '../core/errors.js'
-import { FRAMES, THEMES, champFrameRank, isChampFrame } from '../core/premium.js'
+import { CARDS, FRAMES, THEMES, champFrameRank, isChampFrame } from '../core/premium.js'
 
 export interface StylePatch {
   theme?: string | null
   frame?: string | null
+  card?: string | null
 }
 
 export class PremiumService {
@@ -18,7 +19,10 @@ export class PremiumService {
     const frame = patch.frame ? String(patch.frame) : null
     const champ = isChampFrame(frame)
     if (frame && !champ && !(FRAMES as readonly string[]).includes(frame)) throw new ValidationError('Frame tidak valid')
-    if (!setTheme && !setFrame) throw new ValidationError('Tidak ada perubahan')
+    const setCard = patch.card !== undefined
+    const card = patch.card ? String(patch.card) : null
+    if (card && !(CARDS as readonly string[]).includes(card)) throw new ValidationError('Kartu tidak valid')
+    if (!setTheme && !setFrame && !setCard) throw new ValidationError('Tidak ada perubahan')
     // Frame juara = hadiah season, boleh dipakai tanpa Premium; yang lain khusus Premium — kecuali frame/tema yang dibeli di Shop (Coins).
     if (!active && (theme || (frame && !champ))) {
       const { rows } = await this.pool.query('SELECT owned_styles FROM users WHERE id = $1', [userId])
@@ -30,6 +34,13 @@ export class PremiumService {
       const best = Number(rows[0]?.best ?? 99)
       if (best > champFrameRank(frame)) throw new AppError(403, 'FRAME_LOCKED', 'Frame ini hadiah juara season')
     }
+
+    if (card) {
+      const { rows } = await this.pool.query('SELECT owned_styles FROM users WHERE id = $1', [userId])
+      if (!((rows[0]?.owned_styles ?? []) as string[]).includes(`card:${card}`)) throw new AppError(403, 'CARD_LOCKED', 'Beli kartu ini di Shop dulu')
+    }
+    if (setCard) await this.pool.query('UPDATE users SET card = $2::text WHERE id = $1', [userId, card])
+    if (!setTheme && !setFrame) return
 
     await this.pool.query(
       `UPDATE users SET

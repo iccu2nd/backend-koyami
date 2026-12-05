@@ -56,7 +56,7 @@ export const adminShopRoutes: FastifyPluginAsync<{ auth: AuthService; coins: Coi
           required: ['kind', 'name', 'price', 'payload'],
           additionalProperties: false,
           properties: {
-            kind: { type: 'string', enum: ['premium', 'frame', 'theme'] },
+            kind: { type: 'string', enum: ['premium', 'frame', 'theme', 'card'] },
             name: { type: 'string', maxLength: 60 },
             description: { type: 'string', maxLength: 200 },
             price: { type: 'integer', minimum: 1, maximum: 1_000_000_000 },

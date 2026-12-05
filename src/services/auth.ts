@@ -34,6 +34,7 @@ export interface AuthUser {
   /** tampilan profil Premium (kosong/0 = bawaan; hanya terisi selama Premium aktif, kecuali yang dibeli di Shop / frame juara) */
   theme: string
   frame: string
+  card: string
   /** saldo Coins (alat bayar di Shop) */
   coins: number
   /** frame/tema yang dibeli di Shop: `frame:<id>` / `theme:<id>` (boleh dipakai tanpa Premium) */
@@ -68,6 +69,7 @@ interface PublicProfile {
   /** tampilan profil Premium (hanya terisi selama Premium aktif) */
   theme: string
   frame: string
+  card: string
   /** pemilik menyembunyikan daftar "Sedang dibaca" */
   readingHidden: boolean
   favoritesHidden: boolean
@@ -82,9 +84,9 @@ type Log = { warn: (o: object, m?: string) => void; error: (o: object, m?: strin
 
 /** Username hanya boleh diganti sekali per 7 hari. */
 const USERNAME_COOLDOWN_DAYS = 7
-const COLS = `id, username, email, display_name AS "displayName", bio, xp, coins, owned_styles AS "ownedStyles", verified, ${isPremiumSql()} AS premium, CASE WHEN premium_until IS NOT NULL AND premium_until > now() THEN (EXTRACT(EPOCH FROM premium_until) * 1000)::bigint ELSE 0 END AS "premiumUntil", theme, frame, verified_hidden AS "verifiedHidden", reading_hidden AS "readingHidden", favorites_hidden AS "favoritesHidden", CASE WHEN avatar IS NULL THEN 0 ELSE avatar_v END AS "avatarV", COALESCE(GREATEST(0, CEIL(EXTRACT(EPOCH FROM (username_changed_at + interval '${USERNAME_COOLDOWN_DAYS} days' - now()))))::int, 0) AS "usernameCooldownSec", banned_at AS "bannedAt", ban_reason AS "banReason", muted_until AS "mutedUntil", mute_reason AS "muteReason", token_version AS "tokenVersion"`
+const COLS = `id, username, email, display_name AS "displayName", bio, xp, coins, owned_styles AS "ownedStyles", verified, ${isPremiumSql()} AS premium, CASE WHEN premium_until IS NOT NULL AND premium_until > now() THEN (EXTRACT(EPOCH FROM premium_until) * 1000)::bigint ELSE 0 END AS "premiumUntil", theme, frame, card, verified_hidden AS "verifiedHidden", reading_hidden AS "readingHidden", favorites_hidden AS "favoritesHidden", CASE WHEN avatar IS NULL THEN 0 ELSE avatar_v END AS "avatarV", COALESCE(GREATEST(0, CEIL(EXTRACT(EPOCH FROM (username_changed_at + interval '${USERNAME_COOLDOWN_DAYS} days' - now()))))::int, 0) AS "usernameCooldownSec", banned_at AS "bannedAt", ban_reason AS "banReason", muted_until AS "mutedUntil", mute_reason AS "muteReason", token_version AS "tokenVersion"`
 
-type Row = { id: number; username: string; displayName?: string | null; bio?: string | null; xp?: number; coins?: number | string | null; ownedStyles?: string[] | null; verified?: boolean; premium?: boolean; premiumUntil?: number | string | null; theme?: string | null; frame?: string | null; verifiedHidden?: boolean; readingHidden?: boolean; favoritesHidden?: boolean; avatarV?: number; usernameCooldownSec?: number | string | null; email?: string | null; bannedAt?: Date | string | null; banReason?: string | null; mutedUntil?: Date | string | null; muteReason?: string | null; tokenVersion?: number | null }
+type Row = { id: number; username: string; displayName?: string | null; bio?: string | null; xp?: number; coins?: number | string | null; ownedStyles?: string[] | null; verified?: boolean; premium?: boolean; premiumUntil?: number | string | null; theme?: string | null; frame?: string | null; card?: string | null; verifiedHidden?: boolean; readingHidden?: boolean; favoritesHidden?: boolean; avatarV?: number; usernameCooldownSec?: number | string | null; email?: string | null; bannedAt?: Date | string | null; banReason?: string | null; mutedUntil?: Date | string | null; muteReason?: string | null; tokenVersion?: number | null }
 /** Waktu bisu (epoch ms) bila masih berlaku, selain itu 0. */
 const mutedUntilMs = (v: Date | string | null | undefined, now = Date.now()): number => {
   const t = v ? new Date(v).getTime() : 0
@@ -95,12 +97,14 @@ const mutedUntilMs = (v: Date | string | null | undefined, now = Date.now()): nu
  * Tema & frame tampil selama Premium aktif (datanya tetap tersimpan, aktif lagi saat diperpanjang), atau bila dibeli di Shop (`ownedStyles`,
  * permanen); frame juara season tetap tampil.
  */
-const profileStyle = (r: { premium?: boolean; theme?: string | null; frame?: string | null; ownedStyles?: string[] | null }) => {
+const profileStyle = (r: { premium?: boolean; theme?: string | null; frame?: string | null; card?: string | null; ownedStyles?: string[] | null }) => {
   const on = r.premium === true
   const owned = r.ownedStyles ?? []
   const theme = r.theme ?? ''
   const frame = r.frame ?? ''
+  const card = r.card ?? ''
   return {
+    card: card !== '' && owned.includes(`card:${card}`) ? card : '',
     theme: on || (theme !== '' && owned.includes(`theme:${theme}`)) ? theme : '',
     frame: on || isChampFrame(frame) || (frame !== '' && owned.includes(`frame:${frame}`)) ? frame : ''
   }
@@ -280,7 +284,7 @@ export class AuthService {
 
   async publicProfile(userId: number): Promise<PublicProfile> {
     const { rows } = await this.pool.query(
-      `SELECT u.id, u.username, u.email, u.display_name AS "displayName", u.bio, u.xp, u.verified, ${isPremiumSql('u')} AS premium, u.theme, u.frame, u.owned_styles AS "ownedStyles", u.verified_hidden, u.reading_hidden, u.favorites_hidden, u.created_at AS "createdAt",
+      `SELECT u.id, u.username, u.email, u.display_name AS "displayName", u.bio, u.xp, u.verified, ${isPremiumSql('u')} AS premium, u.theme, u.frame, u.card, u.owned_styles AS "ownedStyles", u.verified_hidden, u.reading_hidden, u.favorites_hidden, u.created_at AS "createdAt",
               CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS "avatarV",
               (SELECT count(*)::int FROM comments c WHERE c.user_id = u.id) AS "commentCount",
               COALESCE((SELECT array_agg(to_char(d.day, 'YYYY-MM-DD') ORDER BY d.day DESC) FROM (SELECT day FROM read_days WHERE user_id = u.id ORDER BY day DESC LIMIT 1000) d), '{}') AS "readDays"

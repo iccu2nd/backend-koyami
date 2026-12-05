@@ -1,9 +1,9 @@
 import type { Pool } from 'pg'
 import { AppError, ConflictError, NotFoundError, ValidationError } from '../core/errors.js'
-import { FRAMES, THEMES } from '../core/premium.js'
+import { CARDS, FRAMES, THEMES } from '../core/premium.js'
 import { inTx, postCoins } from './coins.js'
 
-export const ITEM_KINDS = ['premium', 'frame', 'theme'] as const
+export const ITEM_KINDS = ['premium', 'frame', 'theme', 'card'] as const
 export type ItemKind = (typeof ITEM_KINDS)[number]
 const ITEM_ID_RE = /^[a-z0-9_]{2,40}$/
 const REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
@@ -43,7 +43,7 @@ export interface BuyResult {
 }
 
 /** Kunci kepemilikan di users.owned_styles; null untuk item yang bisa dibeli berulang. */
-export const ownedKey = (kind: string, payload: Record<string, unknown>): string | null => (kind === 'frame' || kind === 'theme' ? `${kind}:${String(payload.id ?? '')}` : null)
+export const ownedKey = (kind: string, payload: Record<string, unknown>): string | null => (kind === 'frame' || kind === 'theme' || kind === 'card' ? `${kind}:${String(payload.id ?? '')}` : null)
 
 /** Periksa kecocokan jenis & payload item (dipakai saat owner menyimpan item dan saat pembelian). Mengembalikan payload yang sudah dibersihkan. */
 export function checkPayload(kind: string, payload: unknown): Record<string, unknown> {
@@ -59,6 +59,10 @@ export function checkPayload(kind: string, payload: unknown): Record<string, unk
   }
   if (kind === 'theme') {
     if (!(THEMES as readonly unknown[]).includes(p.id)) throw new ValidationError(`theme: payload.id harus salah satu dari ${THEMES.join(', ')}`)
+    return { id: p.id }
+  }
+  if (kind === 'card') {
+    if (!(CARDS as readonly unknown[]).includes(p.id)) throw new ValidationError(`card: payload.id harus salah satu dari ${CARDS.join(', ')}`)
     return { id: p.id }
   }
   throw new ValidationError(`kind harus salah satu dari ${ITEM_KINDS.join(', ')}`)

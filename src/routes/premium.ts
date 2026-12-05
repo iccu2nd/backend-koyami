@@ -13,7 +13,7 @@ export const premiumRoutes: FastifyPluginAsync<{ auth: AuthService; premium: Pre
         summary: 'Tema dan frame avatar ("" = bawaan). Mengubah ke nilai baru khusus Premium.',
         body: {
           type: 'object',
-          properties: { theme: { type: ['string', 'null'], maxLength: 20 }, frame: { type: ['string', 'null'], maxLength: 20 } }
+          properties: { theme: { type: ['string', 'null'], maxLength: 20 }, frame: { type: ['string', 'null'], maxLength: 20 }, card: { type: ['string', 'null'], maxLength: 20 } }
         }
       },
       config: { rateLimit: { max: 30, timeWindow: '1 minute' } }
