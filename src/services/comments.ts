@@ -1,7 +1,7 @@
 import type { Pool } from 'pg'
 import { checkTarget, cleanComment } from '../core/util.js'
 import { AppError, NotFoundError, ValidationError } from '../core/errors.js'
-import { isPremiumSql } from '../core/premium.js'
+import { isPremiumSql, visibleFrame } from '../core/premium.js'
 import { levelFor } from '../core/xp.js'
 import { withTopRank, type XpService } from './xp.js'
 import { originsFor, type CommentOrigin } from './origins.js'
@@ -23,7 +23,7 @@ interface CommentItem {
   /** URL stiker (https) bila komentar ini memuat stiker; null bila tidak */
   sticker: string | null
   /** `topRank`: 1-3 bila penulis juara papan XP season (tag emas/perak/perunggu); tidak ada = bukan juara */
-  user: { id: number; username: string; displayName: string; avatarV: number; level: number; verified: boolean; isOwner: boolean; premium: boolean; topRank?: number }
+  user: { id: number; username: string; displayName: string; avatarV: number; level: number; verified: boolean; isOwner: boolean; premium: boolean; frame: string; topRank?: number }
 }
 
 const toItem = (r: any, ownerEmails: string[] = []): CommentItem => {
@@ -40,12 +40,12 @@ const toItem = (r: any, ownerEmails: string[] = []): CommentItem => {
   myVote: Number(r.my_vote ?? 0),
   replyCount: Number(r.reply_count ?? 0),
   sticker: r.sticker_url ? String(r.sticker_url) : null,
-  user: { id: Number(r.uid), username: r.username, displayName: r.display_name ?? '', avatarV: Number(r.avatar_v ?? 0), level: levelFor(Number(r.xp ?? 0)).level, verified: (r.verified === true || isOwner) && r.verified_hidden !== true, isOwner, premium: r.premium === true }
+  user: { id: Number(r.uid), username: r.username, displayName: r.display_name ?? '', avatarV: Number(r.avatar_v ?? 0), level: levelFor(Number(r.xp ?? 0)).level, verified: (r.verified === true || isOwner) && r.verified_hidden !== true, isOwner, premium: r.premium === true, frame: visibleFrame(r.premium === true, r.frame, r.owned_styles) }
   }
 }
 
 /** Kolom komentar + penulis + jumlah like/dislike/balasan + suara pemirsa (`viewer` = placeholder id pemirsa, mis. '$4'). */
-const select = (viewer: string) => `SELECT c.id, c.target, c.body, c.sticker_url, c.created_at, c.parent_id, u.id AS uid, u.username, u.email, u.display_name, u.xp, u.verified, ${isPremiumSql('u')} AS premium, u.verified_hidden,
+const select = (viewer: string) => `SELECT c.id, c.target, c.body, c.sticker_url, c.created_at, c.parent_id, u.id AS uid, u.username, u.email, u.display_name, u.xp, u.verified, ${isPremiumSql('u')} AS premium, u.frame, u.owned_styles, u.verified_hidden,
                 CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS avatar_v,
                 COALESCE(NULLIF(ru.display_name, ''), ru.username) AS reply_to_name,
                 (SELECT count(*)::int FROM comment_votes v WHERE v.comment_id = c.id AND v.value = 1) AS likes,

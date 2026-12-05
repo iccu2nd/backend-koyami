@@ -1,6 +1,6 @@
 import type { Pool } from 'pg'
 import { AppError, NotFoundError, ValidationError } from '../core/errors.js'
-import { isPremiumSql } from '../core/premium.js'
+import { isPremiumSql, visibleFrame } from '../core/premium.js'
 import { levelFor } from '../core/xp.js'
 import { withTopRank, type XpService } from './xp.js'
 
@@ -31,11 +31,11 @@ export interface ChatItem {
   /** null = pesan biasa */
   replyTo: ChatReplyRef | null
   /** bentuk sama dengan `user` pada komentar, supaya app memakai lencana/level yang sama */
-  user: { id: number; username: string; displayName: string; avatarV: number; level: number; verified: boolean; isOwner: boolean; premium: boolean; topRank?: number }
+  user: { id: number; username: string; displayName: string; avatarV: number; level: number; verified: boolean; isOwner: boolean; premium: boolean; frame: string; topRank?: number }
 }
 
 const SELECT = `SELECT m.id, m.body, m.sticker_url, m.created_at, m.reply_to, m.reply_user, m.reply_body,
-                COALESCE(m.reply_user_id, (SELECT q.user_id FROM chat_messages q WHERE q.id = m.reply_to)) AS reply_uid, u.id AS uid, u.username, u.email, u.display_name, u.xp, u.verified, ${isPremiumSql('u')} AS premium, u.verified_hidden,
+                COALESCE(m.reply_user_id, (SELECT q.user_id FROM chat_messages q WHERE q.id = m.reply_to)) AS reply_uid, u.id AS uid, u.username, u.email, u.display_name, u.xp, u.verified, ${isPremiumSql('u')} AS premium, u.frame, u.owned_styles, u.verified_hidden,
                 CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS avatar_v
                 FROM chat_messages m JOIN users u ON u.id = m.user_id`
 
@@ -76,7 +76,7 @@ export class ChatService {
       replyTo: r.reply_to != null ? { id: Number(r.reply_to), userName: r.reply_user ?? '', body: r.reply_body ?? '', userId: Number(r.reply_uid ?? 0) } : null,
       user: {
         id: Number(r.uid), username: r.username, displayName: r.display_name ?? '', avatarV: Number(r.avatar_v ?? 0),
-        level: levelFor(Number(r.xp ?? 0)).level, verified: (r.verified === true || isOwner) && r.verified_hidden !== true, isOwner, premium: r.premium === true
+        level: levelFor(Number(r.xp ?? 0)).level, verified: (r.verified === true || isOwner) && r.verified_hidden !== true, isOwner, premium: r.premium === true, frame: visibleFrame(r.premium === true, r.frame, r.owned_styles)
       }
     }
   }

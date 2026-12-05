@@ -1,6 +1,6 @@
 import type { Pool } from 'pg'
 import { ValidationError } from '../core/errors.js'
-import { isPremiumSql, premiumXp } from '../core/premium.js'
+import { isPremiumSql, premiumXp, visibleFrame } from '../core/premium.js'
 import { PROVIDER_KEYS, type ProviderKey } from '../core/types.js'
 import type { CoinService } from './coins.js'
 import { CLIENT_KINDS, XP_RULES, levelFor, streakOf, seasonWindow, type Streak, type XpKind } from '../core/xp.js'
@@ -138,7 +138,7 @@ export class XpService {
          SELECT e.user_id, sum(e.xp)::int AS wxp, max(e.created_at) AS last_at
            FROM xp_events e WHERE e.day >= $1::date GROUP BY e.user_id
        ), r AS (
-         SELECT w.user_id, w.wxp, u.username, u.display_name, u.xp, u.email, u.verified, ${isPremiumSql('u')} AS premium, u.verified_hidden,
+         SELECT w.user_id, w.wxp, u.username, u.display_name, u.xp, u.email, u.verified, ${isPremiumSql('u')} AS premium, u.frame, u.owned_styles, u.verified_hidden,
                 CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS avatar_v,
                 row_number() OVER (ORDER BY w.wxp DESC, w.last_at ASC, w.user_id ASC)::int AS rank
            FROM w JOIN users u ON u.id = w.user_id WHERE u.banned_at IS NULL
@@ -175,6 +175,7 @@ export class XpService {
       verified: (r.verified === true || isOwner) && r.verified_hidden !== true,
       isOwner,
       premium: r.premium === true,
+      frame: visibleFrame(r.premium === true, r.frame, r.owned_styles),
       weekXp: Number(r.wxp ?? 0)
     }
   }
@@ -186,7 +187,7 @@ export class XpService {
   private async computeAllTimeBoard(meId: number | null, limit: number, now: number): Promise<Leaderboard> {
     const { rows } = await this.pool.query(
       `WITH r AS (
-         SELECT u.id AS user_id, u.xp, u.username, u.display_name, u.email, u.verified, ${isPremiumSql('u')} AS premium, u.verified_hidden,
+         SELECT u.id AS user_id, u.xp, u.username, u.display_name, u.email, u.verified, ${isPremiumSql('u')} AS premium, u.frame, u.owned_styles, u.verified_hidden,
                 CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS avatar_v,
                 row_number() OVER (ORDER BY u.xp DESC, u.id ASC)::int AS rank
            FROM users u WHERE u.banned_at IS NULL AND u.xp > 0
@@ -223,6 +224,8 @@ interface RankEntry {
   verified: boolean
   isOwner: boolean
   premium: boolean
+  /** frame avatar yang boleh tampil (kosong = tanpa frame) */
+  frame: string
   /** XP season berjalan (0 pada papan `all`) */
   weekXp: number
 }

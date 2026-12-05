@@ -14,6 +14,14 @@ export const isChampFrame = (f: unknown): boolean => (CHAMP_FRAMES as readonly u
 /** Peringkat terbaik yang dibutuhkan untuk memakai frame juara: champ1 -> 1, champ2 -> 2, champ3 -> 3. */
 export const champFrameRank = (f: string): number => Number(f.slice(5))
 
+/** Frame yang boleh tampil ke orang lain: Premium aktif, frame juara, atau frame yang dibeli di Shop (`owned_styles`). */
+export const visibleFrame = (premium: boolean, frame: unknown, owned: unknown): string => {
+  const f = typeof frame === 'string' ? frame : ''
+  if (!f) return ''
+  const list = Array.isArray(owned) ? (owned as unknown[]) : []
+  return premium || isChampFrame(f) || list.includes(`frame:${f}`) ? f : ''
+}
+
 /** Fragmen SQL "Premium sedang aktif" untuk tabel users (alias opsional): flag permanen ATAU langganan belum habis. */
 export const isPremiumSql = (alias = ''): string => {
   const p = alias ? `${alias}.` : ''
