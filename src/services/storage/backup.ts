@@ -57,6 +57,10 @@ export const BACKUP_TABLES: TableSpec[] = [
   { name: 'announcements', key: [{ col: 'id', type: 'integer' }], page: 500, serial: 'id', identity: true },
   { name: 'push_settings', key: [{ col: 'id', type: 'smallint' }], page: 10 },
   { name: 'premium_orders', key: [{ col: 'id', type: 'text' }], page: 500, optional: true },
+  // Coins & Shop (migrasi 052). Saldo ada di users.coins; buku besar & riwayat harus ikut agar saldo bisa diaudit setelah restore.
+  { name: 'shop_items', key: [{ col: 'id', type: 'text' }], page: 500, optional: true },
+  { name: 'coin_transactions', key: [{ col: 'id', type: 'bigint' }], page: 2000, serial: 'id', optional: true },
+  { name: 'shop_purchases', key: [{ col: 'id', type: 'bigint' }], page: 1000, serial: 'id', optional: true },
   { name: 'chapter_images', key: [{ col: 'provider', type: 'text' }, { col: 'ref', type: 'text' }], page: 200 }
 ]
 

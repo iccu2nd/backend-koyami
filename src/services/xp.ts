@@ -2,6 +2,7 @@ import type { Pool } from 'pg'
 import { ValidationError } from '../core/errors.js'
 import { isPremiumSql, premiumXp } from '../core/premium.js'
 import { PROVIDER_KEYS, type ProviderKey } from '../core/types.js'
+import type { CoinService } from './coins.js'
 import { CLIENT_KINDS, XP_RULES, levelFor, streakOf, seasonWindow, type Streak, type XpKind } from '../core/xp.js'
 
 const REF_RE = /^[a-z0-9_-]{2,20}:[^\s]{1,300}$/i
@@ -19,7 +20,9 @@ export class XpService {
 
   constructor(
     private readonly pool: Pool,
-    private readonly ownerEmails: string[] = []
+    private readonly ownerEmails: string[] = [],
+    /** opsional: bila ada, buka app harian & baca pertama hari itu juga memberi Coins */
+    private readonly coins?: CoinService
   ) {}
 
   /** Buang cache papan peringkat & 3 teratas (mis. setelah akun dihapus) supaya akun itu tidak tampil sampai cache kedaluwarsa. */
@@ -47,7 +50,10 @@ export class XpService {
        UPDATE users SET xp = xp + (SELECT xp FROM ins) WHERE id = $1::int AND EXISTS (SELECT 1 FROM ins) RETURNING (SELECT xp FROM ins) AS gained`,
       [userId, kind, ref, rule.xp, rule.perDay, premiumXp(rule.xp)]
     )
-    return rows.length ? Number(rows[0].gained ?? rule.xp) : 0
+    const gained = rows.length ? Number(rows[0].gained ?? rule.xp) : 0
+    // Coins ikut aturan XP (sekali per ref, batas harian sama); kegagalan Coins tidak boleh menggagalkan XP.
+    if (gained > 0 && kind === 'daily') await this.coins?.earn(userId, 'daily', ref).catch(() => 0)
+    return gained
   }
 
   /** Laporan dari app (baca chapter, tambah pustaka, buka harian). Jenis & ref divalidasi. */
@@ -56,16 +62,20 @@ export class XpService {
     const kind = type as (typeof CLIENT_KINDS)[number]
     if (kind === 'daily') return this.award(userId, 'daily', wibDay())
     if (typeof ref !== 'string' || !REF_RE.test(ref) || !PROVIDER_KEYS.includes(ref.split(':')[0] as ProviderKey)) throw new ValidationError('Referensi tidak valid')
-    if (kind === 'read') await this.markReadDay(userId) // streak naik walau XP-nya 0 (chapter lama / kuota habis)
+    if (kind === 'read') {
+      // streak naik walau XP-nya 0 (chapter lama / kuota habis); Coins "baca pertama hari ini" hanya saat hari baca baru tercatat
+      if (await this.markReadDay(userId)) await this.coins?.earn(userId, 'readday', wibDay()).catch(() => 0)
+    }
     return this.award(userId, kind, ref)
   }
 
   /** Catat bahwa pengguna membaca hari ini (WIB); aman dipanggil berulang. */
-  private async markReadDay(userId: number): Promise<void> {
-    await this.pool.query(
+  private async markReadDay(userId: number): Promise<boolean> {
+    const res = await this.pool.query(
       `INSERT INTO read_days (user_id, day) VALUES ($1::int, (now() AT TIME ZONE 'Asia/Jakarta')::date) ON CONFLICT DO NOTHING`,
       [userId]
     )
+    return res?.rowCount === 1 // true = hari baca baru (pertama hari ini)
   }
 
   /** Streak membaca pengguna saat ini. */

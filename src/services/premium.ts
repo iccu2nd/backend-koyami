@@ -19,8 +19,12 @@ export class PremiumService {
     const champ = isChampFrame(frame)
     if (frame && !champ && !(FRAMES as readonly string[]).includes(frame)) throw new ValidationError('Frame tidak valid')
     if (!setTheme && !setFrame) throw new ValidationError('Tidak ada perubahan')
-    // Frame juara = hadiah season, boleh dipakai tanpa Premium; yang lain khusus Premium.
-    if (!active && (theme || (frame && !champ))) throw new AppError(403, 'PREMIUM_REQUIRED', 'Fitur ini khusus Premium')
+    // Frame juara = hadiah season, boleh dipakai tanpa Premium; yang lain khusus Premium — kecuali frame/tema yang dibeli di Shop (Coins).
+    if (!active && (theme || (frame && !champ))) {
+      const { rows } = await this.pool.query('SELECT owned_styles FROM users WHERE id = $1', [userId])
+      const owned: string[] = rows[0]?.owned_styles ?? []
+      if ((theme && !owned.includes(`theme:${theme}`)) || (frame && !champ && !owned.includes(`frame:${frame}`))) throw new AppError(403, 'PREMIUM_REQUIRED', 'Fitur ini khusus Premium atau item yang dibeli di Shop')
+    }
     if (frame && champ) {
       const { rows } = await this.pool.query('SELECT min(rank)::int AS best FROM season_winners WHERE user_id = $1', [userId])
       const best = Number(rows[0]?.best ?? 99)

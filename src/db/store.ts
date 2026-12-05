@@ -839,7 +839,7 @@ export class PgStore implements Store {
   }
 
   /** Kolom user untuk panel admin (+ status moderasi). */
-  private static readonly ADMIN_USER_COLS = `u.id, u.username, u.email, u.display_name AS "displayName", u.bio, u.xp, u.verified, u.premium,
+  private static readonly ADMIN_USER_COLS = `u.id, u.username, u.email, u.display_name AS "displayName", u.bio, u.xp, u.coins, u.verified, u.premium,
               u.created_at AS "createdAt", CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS "avatarV",
               u.banned_at AS "bannedAt", u.ban_reason AS "banReason", u.muted_until AS "mutedUntil", u.mute_reason AS "muteReason",
               (SELECT COUNT(*)::int FROM comments c WHERE c.user_id = u.id) AS "commentCount"`
@@ -855,6 +855,7 @@ export class PgStore implements Store {
       bio: (r.bio ?? '') as string,
       xp: Number(r.xp ?? 0),
       level: levelFor(Number(r.xp ?? 0)).level,
+      coins: Number(r.coins ?? 0),
       verified: r.verified === true || (!!email && ownerEmails.includes(email)), // owner otomatis terverifikasi
       premium: r.premium === true,
       avatarV: Number(r.avatarV ?? 0),

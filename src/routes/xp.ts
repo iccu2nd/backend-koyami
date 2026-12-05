@@ -1,15 +1,16 @@
 import type { FastifyPluginAsync } from 'fastify'
 import type { AuthService } from '../services/auth.js'
+import type { CoinService } from '../services/coins.js'
 import type { XpService } from '../services/xp.js'
 
-export const xpRoutes: FastifyPluginAsync<{ auth: AuthService; xp: XpService }> = async (app, { auth, xp }) => {
+export const xpRoutes: FastifyPluginAsync<{ auth: AuthService; xp: XpService; coins?: CoinService }> = async (app, { auth, xp, coins }) => {
   app.post(
     '/xp/event',
     {
       schema: {
         tags: ['auth'],
         summary: 'Laporkan aktivitas untuk XP (read = chapter, bookmark = seri, daily = buka app)',
-        description: 'Tiap chapter/seri hanya dihitung sekali dan ada batas harian per jenis. Komentar & like dihitung server sendiri. Respons memuat `streak` membaca terbaru; `read` menaikkan streak hari ini walau XP-nya 0.',
+        description: 'Tiap chapter/seri hanya dihitung sekali dan ada batas harian per jenis. Komentar & like dihitung server sendiri. Respons memuat `streak` membaca terbaru; `read` menaikkan streak hari ini walau XP-nya 0. `coinsGained` = Coins yang masuk dari laporan ini (buka harian, baca pertama hari itu, tonggak streak); `user.coins` = saldo terbaru.',
         body: { type: 'object', required: ['type'], properties: { type: { type: 'string', maxLength: 20 }, ref: { type: ['string', 'null'], maxLength: 330 } } }
       },
       config: { rateLimit: { max: 60, timeWindow: '1 minute' } }
@@ -20,7 +21,11 @@ export const xpRoutes: FastifyPluginAsync<{ auth: AuthService; xp: XpService }> 
       const gained = await xp.report(me.id, b.type, b.ref)
       void reply.header('cache-control', 'no-store')
       const streak = await xp.streak(me.id)
-      return { data: { gained, user: gained ? await auth.me(req.headers.authorization) : me, streak } }
+      // Bonus tonggak streak (7/14/30/... hari): hanya dicek saat app melaporkan baca chapter
+      if (b.type === 'read') await coins?.streakBonus(me.id, streak.current, streak.readToday).catch(() => 0)
+      // Dihitung dari selisih saldo: mencakup Coins harian, baca pertama hari ini, dan bonus streak sekaligus
+      const user = gained || (coins && b.type === 'read') ? await auth.me(req.headers.authorization) : me
+      return { data: { gained, coinsGained: Math.max(0, user.coins - me.coins), user, streak } }
     }
   )
 
