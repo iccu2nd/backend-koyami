@@ -82,13 +82,13 @@ export const authRoutes: FastifyPluginAsync<{ auth: AuthService; storage?: Stora
       schema: {
         tags: ['auth'],
         summary: 'Ubah nama tampilan, bio, username (cooldown 7 hari), dan pengaturan privasi (verifiedHidden, readingHidden)',
-        body: { type: 'object', properties: { displayName: { type: ['string', 'null'], maxLength: 200 }, username: { type: ['string', 'null'], maxLength: 60 }, bio: { type: ['string', 'null'], maxLength: 600 }, verifiedHidden: { type: 'boolean' }, readingHidden: { type: 'boolean' } } }
+        body: { type: 'object', properties: { displayName: { type: ['string', 'null'], maxLength: 200 }, username: { type: ['string', 'null'], maxLength: 60 }, bio: { type: ['string', 'null'], maxLength: 600 }, verifiedHidden: { type: 'boolean' }, readingHidden: { type: 'boolean' }, favoritesHidden: { type: 'boolean' } } }
       },
       config: limit(10)
     },
     async (req, reply) => {
       const user = await auth.me(req.headers.authorization)
-        const b = (req.body ?? {}) as { displayName?: string | null; username?: string | null; bio?: string | null; verifiedHidden?: boolean; readingHidden?: boolean }
+        const b = (req.body ?? {}) as { displayName?: string | null; username?: string | null; bio?: string | null; verifiedHidden?: boolean; readingHidden?: boolean; favoritesHidden?: boolean }
       reply200(reply)
       return { data: await auth.updateProfile(user.id, b) }
     }

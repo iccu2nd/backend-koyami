@@ -60,7 +60,7 @@ export class ReadingService {
       `SELECT f.series_id, COALESCE(s.title, '') AS title, COALESCE(s.cover, '') AS cover, split_part(f.series_id, ':', 1) AS provider
          FROM favorites f
          LEFT JOIN series s ON s.provider = split_part(f.series_id, ':', 1) AND s.ref = substr(f.series_id, position(':' in f.series_id) + 1)
-        WHERE f.user_id = $1 AND ($2::boolean OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = f.user_id AND u.reading_hidden))
+        WHERE f.user_id = $1 AND ($2::boolean OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = f.user_id AND u.favorites_hidden))
         ORDER BY f.created_at DESC`,
       [userId, own]
     )

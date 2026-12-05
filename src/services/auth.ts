@@ -38,6 +38,7 @@ export interface AuthUser {
   verifiedHidden: boolean
   /** pengguna menyembunyikan daftar "Sedang dibaca" dari profil publik */
   readingHidden: boolean
+  favoritesHidden: boolean
   /** dibisukan sampai kapan (epoch ms); 0 = tidak dibisukan. Selama dibisukan tidak bisa berkomentar. */
   mutedUntil: number
   /** alasan bisu dari owner ('' bila tidak ada) */
@@ -65,6 +66,7 @@ interface PublicProfile {
   frame: string
   /** pemilik menyembunyikan daftar "Sedang dibaca" */
   readingHidden: boolean
+  favoritesHidden: boolean
   /** streak membaca; null bila pemilik menyembunyikan aktivitas bacanya */
   streak: Streak | null
 }
@@ -76,9 +78,9 @@ type Log = { warn: (o: object, m?: string) => void; error: (o: object, m?: strin
 
 /** Username hanya boleh diganti sekali per 7 hari. */
 const USERNAME_COOLDOWN_DAYS = 7
-const COLS = `id, username, email, display_name AS "displayName", bio, xp, verified, ${isPremiumSql()} AS premium, CASE WHEN premium_until IS NOT NULL AND premium_until > now() THEN (EXTRACT(EPOCH FROM premium_until) * 1000)::bigint ELSE 0 END AS "premiumUntil", theme, frame, verified_hidden AS "verifiedHidden", reading_hidden AS "readingHidden", CASE WHEN avatar IS NULL THEN 0 ELSE avatar_v END AS "avatarV", COALESCE(GREATEST(0, CEIL(EXTRACT(EPOCH FROM (username_changed_at + interval '${USERNAME_COOLDOWN_DAYS} days' - now()))))::int, 0) AS "usernameCooldownSec", banned_at AS "bannedAt", ban_reason AS "banReason", muted_until AS "mutedUntil", mute_reason AS "muteReason", token_version AS "tokenVersion"`
+const COLS = `id, username, email, display_name AS "displayName", bio, xp, verified, ${isPremiumSql()} AS premium, CASE WHEN premium_until IS NOT NULL AND premium_until > now() THEN (EXTRACT(EPOCH FROM premium_until) * 1000)::bigint ELSE 0 END AS "premiumUntil", theme, frame, verified_hidden AS "verifiedHidden", reading_hidden AS "readingHidden", favorites_hidden AS "favoritesHidden", CASE WHEN avatar IS NULL THEN 0 ELSE avatar_v END AS "avatarV", COALESCE(GREATEST(0, CEIL(EXTRACT(EPOCH FROM (username_changed_at + interval '${USERNAME_COOLDOWN_DAYS} days' - now()))))::int, 0) AS "usernameCooldownSec", banned_at AS "bannedAt", ban_reason AS "banReason", muted_until AS "mutedUntil", mute_reason AS "muteReason", token_version AS "tokenVersion"`
 
-type Row = { id: number; username: string; displayName?: string | null; bio?: string | null; xp?: number; verified?: boolean; premium?: boolean; premiumUntil?: number | string | null; theme?: string | null; frame?: string | null; verifiedHidden?: boolean; readingHidden?: boolean; avatarV?: number; usernameCooldownSec?: number | string | null; email?: string | null; bannedAt?: Date | string | null; banReason?: string | null; mutedUntil?: Date | string | null; muteReason?: string | null; tokenVersion?: number | null }
+type Row = { id: number; username: string; displayName?: string | null; bio?: string | null; xp?: number; verified?: boolean; premium?: boolean; premiumUntil?: number | string | null; theme?: string | null; frame?: string | null; verifiedHidden?: boolean; readingHidden?: boolean; favoritesHidden?: boolean; avatarV?: number; usernameCooldownSec?: number | string | null; email?: string | null; bannedAt?: Date | string | null; banReason?: string | null; mutedUntil?: Date | string | null; muteReason?: string | null; tokenVersion?: number | null }
 /** Waktu bisu (epoch ms) bila masih berlaku, selain itu 0. */
 const mutedUntilMs = (v: Date | string | null | undefined, now = Date.now()): number => {
   const t = v ? new Date(v).getTime() : 0
@@ -112,6 +114,7 @@ const toUser = (r: Row, ownerEmails: string[] = []): AuthUser => {
   ...profileStyle(r),
   verifiedHidden: r.verifiedHidden === true,
   readingHidden: r.readingHidden === true,
+  favoritesHidden: r.favoritesHidden === true,
   mutedUntil: mutedUntilMs(r.mutedUntil),
   muteReason: r.muteReason ?? '',
   usernameCooldownSec: Number(r.usernameCooldownSec ?? 0),
@@ -185,7 +188,9 @@ export class AuthService {
    * Ubah nama tampilan dan/atau username. Nama bebas (maks. 30 karakter, kosong = hapus).
    * Username hanya boleh diganti bila sudah lewat 7 hari sejak penggantian terakhir (dicek atomik di SQL).
    */
-  async updateProfile(userId: number, patch: { displayName?: string | null; username?: string | null; bio?: string | null; verifiedHidden?: boolean; readingHidden?: boolean }): Promise<AuthUser> {
+  async updateProfile(userId: number, patch: { displayName?: string | null; username?: string | null; bio?: string | null; verifiedHidden?: boolean; readingHidden?: boolean; favoritesHidden?: boolean }): Promise<AuthUser> {
+    const setHideFav = typeof patch.favoritesHidden === 'boolean'
+    const hideFav = patch.favoritesHidden === true
     const setHideRead = typeof patch.readingHidden === 'boolean'
     const hideRead = patch.readingHidden === true
     const setHide = typeof patch.verifiedHidden === 'boolean'
@@ -219,7 +224,7 @@ export class AuthService {
       if (!USERNAME_RE.test(username)) throw new ValidationError(USERNAME_MSG)
       setUser = true
     }
-    if (!setName && !setUser && !setBio && !setHide && !setHideRead) throw new ValidationError('Tidak ada perubahan')
+    if (!setName && !setUser && !setBio && !setHide && !setHideRead && !setHideFav) throw new ValidationError('Tidak ada perubahan')
 
     if (setUser) {
       const { rows } = await this.pool.query('SELECT ' + COLS + ' FROM users WHERE id = $1', [userId])
@@ -227,7 +232,7 @@ export class AuthService {
       if (!now) throw new UnauthorizedError('Akun tidak ditemukan')
       if (now.username === username) setUser = false // sama persis: tidak dihitung sebagai penggantian
       else if (Number(now.usernameCooldownSec ?? 0) > 0) throw this.cooldownError(Number(now.usernameCooldownSec))
-      if (!setName && !setUser && !setBio && !setHide && !setHideRead) return toUser(now, this.cfg.ownerEmails)
+      if (!setName && !setUser && !setBio && !setHide && !setHideRead && !setHideFav) return toUser(now, this.cfg.ownerEmails)
     }
 
     try {
@@ -238,10 +243,11 @@ export class AuthService {
            bio = CASE WHEN $6::boolean THEN $7::text ELSE bio END,
            username_changed_at = CASE WHEN $4::boolean THEN now() ELSE username_changed_at END,
            verified_hidden = CASE WHEN $8::boolean THEN $9::boolean ELSE verified_hidden END,
-           reading_hidden = CASE WHEN $10::boolean THEN $11::boolean ELSE reading_hidden END
+           reading_hidden = CASE WHEN $10::boolean THEN $11::boolean ELSE reading_hidden END,
+           favorites_hidden = CASE WHEN $12::boolean THEN $13::boolean ELSE favorites_hidden END
          WHERE id = $1 AND (NOT $4::boolean OR username_changed_at IS NULL OR username_changed_at <= now() - interval '${USERNAME_COOLDOWN_DAYS} days')
          RETURNING ` + COLS,
-        [userId, setName, name, setUser, username, setBio, bio, setHide, hide, setHideRead, hideRead]
+        [userId, setName, name, setUser, username, setBio, bio, setHide, hide, setHideRead, hideRead, setHideFav, hideFav]
       )
       if (rows[0]) return toUser(rows[0], this.cfg.ownerEmails)
     } catch (e) {
@@ -262,7 +268,7 @@ export class AuthService {
 
   async publicProfile(userId: number): Promise<PublicProfile> {
     const { rows } = await this.pool.query(
-      `SELECT u.id, u.username, u.email, u.display_name AS "displayName", u.bio, u.xp, u.verified, ${isPremiumSql('u')} AS premium, u.theme, u.frame, u.verified_hidden, u.reading_hidden, u.created_at AS "createdAt",
+      `SELECT u.id, u.username, u.email, u.display_name AS "displayName", u.bio, u.xp, u.verified, ${isPremiumSql('u')} AS premium, u.theme, u.frame, u.verified_hidden, u.reading_hidden, u.favorites_hidden, u.created_at AS "createdAt",
               CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS "avatarV",
               (SELECT count(*)::int FROM comments c WHERE c.user_id = u.id) AS "commentCount",
               COALESCE((SELECT array_agg(to_char(d.day, 'YYYY-MM-DD') ORDER BY d.day DESC) FROM (SELECT day FROM read_days WHERE user_id = u.id ORDER BY day DESC LIMIT 1000) d), '{}') AS "readDays"
@@ -289,6 +295,7 @@ export class AuthService {
       premium: r.premium === true,
       ...profileStyle({ ...r, premium: r.premium === true }),
       readingHidden: r.reading_hidden === true,
+      favoritesHidden: r.favorites_hidden === true,
       streak: r.reading_hidden === true ? null : streakOf((r.readDays as string[] | undefined) ?? [])
     }
   }
