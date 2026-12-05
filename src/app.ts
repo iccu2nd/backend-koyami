@@ -16,6 +16,8 @@ import { authRoutes } from './routes/auth.js'
 import { catalogRoutes } from './routes/catalog.js'
 import { chatRoutes } from './routes/chat.js'
 import { coinRoutes } from './routes/coins.js'
+import { friendRoutes } from './routes/friends.js'
+import { FriendService } from './services/friends.js'
 import { shopRoutes } from './routes/shop.js'
 import { adminShopRoutes } from './routes/adminShop.js'
 import { commentRoutes } from './routes/comments.js'
@@ -157,6 +159,7 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
   const auth = new AuthService(pool, cfg.auth, log)
   const coins = new CoinService(pool)
   const shop = new ShopService(pool)
+  const friends = new FriendService(pool)
   const xp = new XpService(pool, cfg.auth.ownerEmails, coins)
   const comments = new CommentService(pool, xp, cfg.auth.ownerEmails, push)
   const stickers = new StickerService(pool)
@@ -209,6 +212,7 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
       await v1.register(chatRoutes, { auth, chat })
       await v1.register(xpRoutes, { auth, xp, coins })
       await v1.register(coinRoutes, { auth, coins })
+      await v1.register(friendRoutes, { auth, friends })
       await v1.register(shopRoutes, { auth, shop })
       await v1.register(championRoutes, { champions, cronSecret: cfg.storage.cronSecret })
       await v1.register(premiumRoutes, { auth, premium })
