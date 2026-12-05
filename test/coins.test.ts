@@ -167,6 +167,7 @@ test('validasi payload item & kunci kepemilikan', () => {
   assert.deepEqual(checkPayload('premium', { days: 30 }), { days: 30 })
   assert.throws(() => checkPayload('premium', { days: 0 }), /payload.days/)
   assert.throws(() => checkPayload('frame', { id: 'champ1' }), /payload.id/) // frame juara tidak dijual
+  for (const id of ['sakura', 'momiji', 'kitsune', 'oni', 'crown']) assert.deepEqual(checkPayload('frame', { id }), { id }) // frame bergambar
   assert.throws(() => checkPayload('theme', {}), /payload.id/)
   assert.throws(() => checkPayload('xp', {}), /kind harus/)
   assert.equal(ownedKey('frame', { id: 'gold' }), 'frame:gold')
