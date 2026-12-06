@@ -12,6 +12,7 @@ import { PgStore } from './db/store.js'
 import { createProviders } from './providers/index.js'
 import { adminRoutes } from './routes/admin.js'
 import { announcementRoutes } from './routes/announcements.js'
+import { popupRoutes } from './routes/popups.js'
 import { authRoutes } from './routes/auth.js'
 import { catalogRoutes } from './routes/catalog.js'
 import { chatRoutes } from './routes/chat.js'
@@ -34,6 +35,7 @@ import { championRoutes } from './routes/champions.js'
 import { systemRoutes } from './routes/system.js'
 import { xpRoutes } from './routes/xp.js'
 import { AnnouncementRepo } from './services/announcements.js'
+import { PopupRepo } from './services/popups.js'
 import { AuthService } from './services/auth.js'
 import { ChatService } from './services/chat.js'
 import { GiveawayService } from './services/giveaways.js'
@@ -170,6 +172,7 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
   const champions = new SeasonChampions(pool, log, push)
   const reading = new ReadingService(pool)
   const announcements = new AnnouncementRepo(pool)
+  const popups = new PopupRepo(pool)
   const premium = new PremiumService(pool)
 
   // ---- error handling ----
@@ -223,10 +226,11 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
       await v1.register(readingRoutes, { auth, reading })
       await v1.register(libraryRoutes, { auth, library: new LibraryService(pool) })
       await v1.register(announcementRoutes, { repo: announcements })
+      await v1.register(popupRoutes, { repo: popups })
       await v1.register(notificationRoutes, { auth, notifications: new NotificationService(pool) })
       await v1.register(storageRoutes, { auth, storage, adminToken: cfg.adminToken, cronSecret: cfg.storage.cronSecret })
       await v1.register(adminShopRoutes, { auth, coins, shop })
-      await v1.register(adminRoutes, { auth, store, announcements, svc, push, stickers, adminToken: cfg.adminToken, ownerEmails: cfg.auth.ownerEmails })
+      await v1.register(adminRoutes, { auth, store, announcements, popups, svc, push, stickers, adminToken: cfg.adminToken, ownerEmails: cfg.auth.ownerEmails })
     },
     { prefix: '/v1' }
   )

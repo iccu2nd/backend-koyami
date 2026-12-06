@@ -42,6 +42,7 @@ Migration berjalan otomatis saat start (`npm run migrate` untuk manual). Env waj
 | `GET /series/:id` | detail + chapter |
 | `GET /chapters/:id` | gambar chapter + `imageHeaders` (referer wajib untuk provider tertentu) |
 | `GET /announcements` | pengumuman aktif (maks. 5) |
+| `GET /popups` | popup saat aplikasi dibuka (aktif, maks. 5); diatur lewat `POST/GET/DELETE /admin/popups` |
 | `GET /providers`, `GET /health` | status provider/breaker, cek PostgreSQL & Redis |
 
 Id unified: `<provider>:<id asli>` (`shinigami:<uuid>`, `lumos:<slug>`; `kiryuu:<slug>`; chapter Lumos/Kiryuu `<provider>:<slug>:<chapter-slug>`). Sukses `{ data, meta }`, error `{ error: { code, message } }`.

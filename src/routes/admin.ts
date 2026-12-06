@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from 'fastify'
 import type { AuthService } from '../services/auth.js'
 import type { PgStore } from '../db/store.js'
 import type { AnnouncementRepo } from '../services/announcements.js'
+import type { PopupRepo } from '../services/popups.js'
 import { NotFoundError, ValidationError } from '../core/errors.js'
 import type { ScraperService } from '../services/scraper.js'
 import { tokenMatches } from './announcements.js'
@@ -13,12 +14,13 @@ export const adminRoutes: FastifyPluginAsync<{
   auth: AuthService
   store: PgStore
   announcements: AnnouncementRepo
+  popups: PopupRepo
   svc: ScraperService
   push: PushService
   stickers: StickerService
   adminToken?: string
   ownerEmails?: string[]
-}> = async (app, { auth, store, announcements, svc, push, stickers, adminToken = '', ownerEmails = [] }) => {
+}> = async (app, { auth, store, announcements, popups, svc, push, stickers, adminToken = '', ownerEmails = [] }) => {
   const guard = async (req: { headers: { authorization?: string } }) => {
     await auth.requireOwner(req.headers.authorization)
   }
@@ -587,6 +589,57 @@ export const adminRoutes: FastifyPluginAsync<{
     },
     async req => {
       if (!(await announcements.remove(req.params.id))) throw new NotFoundError('Pengumuman tidak ditemukan')
+      return { data: { deleted: true } }
+    }
+  )
+
+  // ---- popup saat aplikasi dibuka (owner JWT, selain ADMIN_TOKEN) ----
+  app.get(
+    '/admin/popups',
+    { onRequest: annGuard, config: strict, schema: { hide: true } },
+    async () => ({ data: await popups.active(50) })
+  )
+
+  app.post<{ Body: { title: string; body?: string; imageUrl?: string; buttonText?: string; buttonUrl?: string; repeat?: boolean; expiresAt?: string } }>(
+    '/admin/popups',
+    {
+      onRequest: annGuard,
+      config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
+      schema: {
+        hide: true,
+        body: {
+          type: 'object',
+          required: ['title'],
+          additionalProperties: false,
+          properties: {
+            title: { type: 'string', minLength: 1, maxLength: 120 },
+            body: { type: 'string', maxLength: 1500 },
+            imageUrl: { type: 'string', maxLength: 500, pattern: '^https?://' },
+            buttonText: { type: 'string', maxLength: 30 },
+            buttonUrl: { type: 'string', maxLength: 500, pattern: '^https?://' },
+            repeat: { type: 'boolean' },
+            expiresAt: { type: 'string', maxLength: 40 }
+          }
+        }
+      }
+    },
+    async (req, reply) => {
+      const { title, expiresAt } = req.body
+      if (!title.trim()) throw new ValidationError('title tidak boleh kosong')
+      if (expiresAt !== undefined && Number.isNaN(Date.parse(expiresAt))) throw new ValidationError('expiresAt harus tanggal ISO-8601')
+      return reply.code(201).send({ data: await popups.create(req.body) })
+    }
+  )
+
+  app.delete<{ Params: { id: number } }>(
+    '/admin/popups/:id',
+    {
+      onRequest: annGuard,
+      config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
+      schema: { hide: true, params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } }, required: ['id'] } }
+    },
+    async req => {
+      if (!(await popups.remove(req.params.id))) throw new NotFoundError('Popup tidak ditemukan')
       return { data: { deleted: true } }
     }
   )
