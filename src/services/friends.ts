@@ -16,12 +16,27 @@ export function directPreview(body: string, sticker: string | null): string {
   if (body.startsWith('koyami://komik?')) return 'Membagikan sebuah komik'
   return body.trim() || (sticker ? 'Stiker' : '')
 }
-export interface Friend { id: number; username: string; displayName: string; avatarV: number; unread?: number }
+export interface Friend {
+  id: number; username: string; displayName: string; avatarV: number; unread?: number
+  /** Pesan terakhir di chat pribadi (lastAt = 0 bila belum ada pesan); lastMine = dikirim oleh pemilik daftar ini. */
+  lastId?: number; lastBody?: string; lastSticker?: string | null; lastMine?: boolean; lastRead?: boolean; lastAt?: number
+}
 export interface DirectReplyRef { id: number; mine: boolean; body: string; sticker: string | null }
 export interface DirectMessage { id: number; mine: boolean; body: string; at: number; read: boolean; sticker: string | null; replyTo: DirectReplyRef | null }
 
 const pair = (a: number, b: number) => (a < b ? [a, b] : [b, a])
-const toFriend = (r: Record<string, unknown>): Friend => ({ id: Number(r.id), username: String(r.username), displayName: String(r.display_name ?? ''), avatarV: Number(r.avatar_v ?? 0), unread: Number(r.unread ?? 0) })
+const toFriend = (r: Record<string, unknown>, me = 0): Friend => {
+  const f: Friend = { id: Number(r.id), username: String(r.username), displayName: String(r.display_name ?? ''), avatarV: Number(r.avatar_v ?? 0), unread: Number(r.unread ?? 0) }
+  if (r.last_id != null) {
+    f.lastId = Number(r.last_id)
+    f.lastBody = String(r.last_body ?? '')
+    f.lastSticker = r.last_sticker ? String(r.last_sticker) : null
+    f.lastMine = Number(r.last_sender) === me
+    f.lastRead = r.last_read === true
+    f.lastAt = new Date(r.last_at as string).getTime()
+  }
+  return f
+}
 
 export class FriendService {
   constructor(private readonly pool: Pool, private readonly push?: FriendRequestNotifier) {}
@@ -91,16 +106,22 @@ export class FriendService {
   async list(me: number): Promise<{ friends: Friend[]; incoming: Friend[]; outgoing: Friend[] }> {
     const { rows } = await this.pool.query(
       `SELECT u.id, u.username, u.display_name, CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS avatar_v, f.accepted, f.requester,
-              (SELECT count(*)::int FROM direct_messages d WHERE d.receiver = $1 AND d.sender = u.id AND NOT d.read) AS unread
+              (SELECT count(*)::int FROM direct_messages d WHERE d.receiver = $1 AND d.sender = u.id AND NOT d.read) AS unread,
+              lm.id AS last_id, lm.sender AS last_sender, lm.body AS last_body, lm.sticker_url AS last_sticker, lm.read AS last_read, lm.created_at AS last_at
          FROM friendships f JOIN users u ON u.id = CASE WHEN f.user_a = $1 THEN f.user_b ELSE f.user_a END
+         LEFT JOIN LATERAL (
+           SELECT d.id, d.sender, d.body, d.sticker_url, d.read, d.created_at FROM direct_messages d
+            WHERE f.accepted AND LEAST(d.sender, d.receiver) = LEAST($1::int, u.id) AND GREATEST(d.sender, d.receiver) = GREATEST($1::int, u.id)
+            ORDER BY d.id DESC LIMIT 1
+         ) lm ON true
         WHERE f.user_a = $1 OR f.user_b = $1
         ORDER BY f.created_at DESC LIMIT 500`,
       [me]
     )
     return {
-      friends: rows.filter(r => r.accepted).map(toFriend),
-      incoming: rows.filter(r => !r.accepted && Number(r.requester) !== me).map(toFriend),
-      outgoing: rows.filter(r => !r.accepted && Number(r.requester) === me).map(toFriend)
+      friends: rows.filter(r => r.accepted).map(r => toFriend(r, me)),
+      incoming: rows.filter(r => !r.accepted && Number(r.requester) !== me).map(r => toFriend(r)),
+      outgoing: rows.filter(r => !r.accepted && Number(r.requester) === me).map(r => toFriend(r))
     }
   }
 
