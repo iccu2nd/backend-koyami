@@ -26,6 +26,21 @@ export const friendRoutes: FastifyPluginAsync<{ auth: AuthService; friends: Frie
     })
   }
 
+  app.post(
+    '/users/:id/report',
+    {
+      schema: { tags: ['friends'], summary: 'Laporkan pengguna (spam, harassment, inappropriate, impersonation, other) — wajib login', params, body: { type: 'object', properties: { reason: { type: 'string', maxLength: 40, default: 'other' } } } },
+      config: { rateLimit: { max: 10, timeWindow: '1 minute' } }
+    },
+    async (req, reply) => {
+      const me = await auth.me(req.headers.authorization)
+      const id = Number((req.params as { id: number }).id)
+      await friends.reportUser(me.id, id, (req.body as { reason?: string } | undefined)?.reason)
+      void reply.header('cache-control', 'private, no-store')
+      return { data: { ok: true } }
+    }
+  )
+
   app.get(
     '/friends/:id/messages',
     { schema: { tags: ['friends'], summary: 'Pesan pribadi dengan teman', params, querystring: { type: 'object', properties: { after: { type: 'integer', minimum: 0 }, before: { type: 'integer', minimum: 0 } } } }, config: { rateLimit: { max: 120, timeWindow: '1 minute' } } },
@@ -34,6 +49,25 @@ export const friendRoutes: FastifyPluginAsync<{ auth: AuthService; friends: Frie
       const q = req.query as { after?: number; before?: number }
       void reply.header('cache-control', 'private, no-store')
       return { data: await friends.messages(me.id, Number((req.params as { id: number }).id), q.after, q.before) }
+    }
+  )
+
+  app.delete(
+    '/friends/:id/messages/:messageId',
+    {
+      schema: {
+        tags: ['friends'],
+        summary: 'Hapus pesan milikmu sendiri di chat pribadi (hilang untuk kedua pihak)',
+        params: { type: 'object', required: ['id', 'messageId'], properties: { id: { type: 'integer', minimum: 1, maximum: 2147483647 }, messageId: { type: 'integer', minimum: 1 } } }
+      },
+      config: { rateLimit: { max: 60, timeWindow: '1 minute' } }
+    },
+    async (req, reply) => {
+      const me = await auth.me(req.headers.authorization)
+      const p = req.params as { id: number; messageId: number }
+      await friends.removeMessage(me.id, Number(p.id), Number(p.messageId))
+      void reply.header('cache-control', 'private, no-store')
+      return { data: { ok: true } }
     }
   )
 

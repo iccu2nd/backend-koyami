@@ -1,6 +1,8 @@
 import type { Pool } from 'pg'
 import { AppError, NotFoundError, ValidationError } from '../core/errors.js'
 
+const USER_REPORT_REASONS = new Set(['spam', 'harassment', 'inappropriate', 'impersonation', 'other'])
+
 export type FriendStatus = 'self' | 'none' | 'incoming' | 'outgoing' | 'friends'
 export interface FriendState { status: FriendStatus; count: number }
 /** Pengirim push untuk permintaan pertemanan baru (diimplementasi PushService). */
@@ -47,6 +49,18 @@ export class FriendService {
       if (!u) return
       await this.push!.friendRequest(to, from, String(u.display_name || u.username))
     })().catch(() => {})
+  }
+
+  /** Laporan pengguna lain (spam, pelecehan, dst.); satu per pelapor, laporan ulang memperbarui alasannya. */
+  async reportUser(me: number, other: number, reason: unknown): Promise<void> {
+    if (me === other) throw new ValidationError('Tidak bisa melaporkan diri sendiri')
+    const found = await this.pool.query('SELECT 1 FROM users WHERE id = $1', [other])
+    if (!found.rowCount) throw new NotFoundError('Pengguna tidak ditemukan')
+    const code = typeof reason === 'string' && USER_REPORT_REASONS.has(reason) ? reason : 'other'
+    await this.pool.query(
+      'INSERT INTO user_reports (reported_id, reporter_id, reason) VALUES ($1, $2, $3) ON CONFLICT (reported_id, reporter_id) DO UPDATE SET reason = EXCLUDED.reason, created_at = now()',
+      [other, me, code]
+    )
   }
 
   async remove(me: number, other: number): Promise<FriendState> {
@@ -102,6 +116,12 @@ export class FriendService {
     await this.requireFriend(me, other)
     const { rows } = await this.pool.query('INSERT INTO direct_messages (sender, receiver, body, sticker_url) VALUES ($1, $2, $3, $4) RETURNING id, created_at', [me, other, text, sticker])
     return { id: Number(rows[0].id), mine: true, body: text, at: new Date(rows[0].created_at as string).getTime(), read: false, sticker }
+  }
+
+  /** Hapus pesan milikmu sendiri di chat pribadi (hilang untuk kedua pihak). Pesan orang lain tidak bisa dihapus. */
+  async removeMessage(me: number, other: number, id: number): Promise<void> {
+    const r = await this.pool.query('DELETE FROM direct_messages WHERE id = $1 AND sender = $2 AND receiver = $3', [id, me, other])
+    if (!r.rowCount) throw new NotFoundError('Pesan tidak ditemukan')
   }
 
   /** Id pesan terakhir milikmu yang sudah dibaca temanmu (0 = belum ada); dipakai app untuk centang "dibaca". */
