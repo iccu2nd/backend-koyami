@@ -94,23 +94,6 @@ export const authRoutes: FastifyPluginAsync<{ auth: AuthService; storage?: Stora
     }
   )
 
-  app.put<{ Body: { enabled: boolean } }>(
-    '/auth/me/adult',
-    {
-      schema: {
-        tags: ['auth'],
-        summary: 'Aktif/nonaktifkan komik dewasa (18+) — mengaktifkan hanya untuk Premium',
-        body: { type: 'object', required: ['enabled'], properties: { enabled: { type: 'boolean' } } }
-      },
-      config: limit(20)
-    },
-    async (req, reply) => {
-      const user = await auth.me(req.headers.authorization)
-      reply200(reply)
-      return { data: await auth.setAdultEnabled(user.id, req.body.enabled) }
-    }
-  )
-
   app.delete(
     '/auth/me',
     {

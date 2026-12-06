@@ -1,6 +1,5 @@
 import { levelFor, xpForLevel, XP_MAX } from '../core/xp.js'
 import type { Pool, PoolClient } from 'pg'
-import { ADULT_PROVIDERS, isAdultProvider } from '../core/types.js'
 import type { BrowseFilters, ChapterContent, ChapterSummary, DbPage, GenreFilters, GenreRow, SortKey, ProviderKey, SeriesDetail, SeriesSummary, SeriesStatus, SourceRef, Store } from '../core/types.js'
 import { normTitle, slugify } from '../core/util.js'
 import { OPEN_POLICY, type StorageGuard, type StoragePolicy } from '../services/storage/policy.js'
@@ -283,10 +282,9 @@ export class PgStore implements Store {
   async siblings(normTitleValue: string, exclude: ProviderKey) {
     const { rows } = await this.pool.query<Row>(
       `SELECT s.provider, s.ref FROM series s JOIN providers p ON p.key = s.provider
-       WHERE s.norm_title = $1 AND s.provider <> $2 AND NOT (s.provider = ANY($3::text[])) ORDER BY p.priority`,
-      [normTitleValue, exclude, [...ADULT_PROVIDERS]]
+       WHERE s.norm_title = $1 AND s.provider <> $2 ORDER BY p.priority`,
+      [normTitleValue, exclude]
     )
-    if (isAdultProvider(exclude)) return [] // seri dewasa tidak punya saudara lintas provider
     return rows.map(r => ({ provider: r.provider as ProviderKey, ref: r.ref as string }))
   }
 
@@ -358,12 +356,8 @@ export class PgStore implements Store {
    */
   private async list(
     q: { select?: string; join?: string; where?: string; params: unknown[]; order: string },
-    { limit, offset, adult }: DbPage
+    { limit, offset }: DbPage
   ): Promise<SeriesSummary[]> {
-    // Isolasi konten dewasa: daftar biasa tidak pernah memuat provider dewasa; mode `adult` hanya memuat provider dewasa.
-    const lit = ADULT_PROVIDERS.map(k => `'${k}'`).join(',')
-    const gate = adult ? `s.provider IN (${lit})` : `s.provider NOT IN (${lit})`
-    q = { ...q, where: q.where ? `${q.where} AND ${gate}` : `WHERE ${gate}` }
     const n = q.params.length
     const { rows } = await this.pool.query<Row>(
       `SELECT x.* FROM (
@@ -393,10 +387,7 @@ export class PgStore implements Store {
     ])
     const genreMap = new Map(genres.rows.map(r => [String(r.series_id), r.names as string[]]))
     const sourceMap = new Map<string, SourceRef[]>()
-    const adultRows = new Set(rows.filter(r => isAdultProvider(String(r.provider))).map(r => String(r.norm_title)))
     for (const s of sources.rows) {
-      // Seri dewasa tidak pernah dicantumkan sebagai sumber seri biasa (dan sebaliknya).
-      if (isAdultProvider(String(s.provider)) !== adultRows.has(String(s.norm_title))) continue
       const list = sourceMap.get(s.norm_title) ?? []
       list.push({ provider: s.provider, id: `${s.provider}:${s.ref}` })
       sourceMap.set(s.norm_title, list)
@@ -477,9 +468,7 @@ export class PgStore implements Store {
     const { rows } = await this.pool.query<Row>(
       `SELECT g.slug, g.name, COUNT(DISTINCT s.norm_title)::int AS n
        FROM genres g JOIN series_genres sg ON sg.genre_id = g.id JOIN series s ON s.id = sg.series_id
-       WHERE NOT (s.provider = ANY($1::text[]))
-       GROUP BY g.id ORDER BY n DESC, g.name`,
-      [[...ADULT_PROVIDERS]]
+       GROUP BY g.id ORDER BY n DESC, g.name`
     )
     return rows.map(r => ({ slug: r.slug, name: r.name, count: r.n }))
   }

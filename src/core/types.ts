@@ -1,11 +1,5 @@
-export const PROVIDER_KEYS = ['shinigami', 'lumos', 'kiryuu', 'manhwadesu'] as const
+export const PROVIDER_KEYS = ['shinigami', 'lumos', 'kiryuu'] as const
 export type ProviderKey = (typeof PROVIDER_KEYS)[number]
-/**
- * Provider konten DEWASA (18+). Tidak ikut katalog publik (search/latest/popular/genre/browse, sumber alternatif, cache CDN);
- * hanya dilayani lewat /adult/* dan /series /chapters untuk pengguna Premium yang mengaktifkannya.
- */
-export const ADULT_PROVIDERS: readonly ProviderKey[] = ['manhwadesu']
-export const isAdultProvider = (key: string): boolean => (ADULT_PROVIDERS as readonly string[]).includes(key)
 export type SeriesStatus = 'ongoing' | 'completed' | 'hiatus'
 export type ProviderStatus = 'ok' | 'stale' | 'error' | 'timeout' | 'unavailable'
 export type DataSource = 'upstream' | 'cache' | 'stale' | 'db'
@@ -101,8 +95,6 @@ export interface DbPage {
   limit: number
   offset: number
   provider?: ProviderKey
-  /** true = daftar KHUSUS provider dewasa; default (kosong) = semua kecuali dewasa. */
-  adult?: boolean
 }
 
 export interface GenreFilters {

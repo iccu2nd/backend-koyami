@@ -29,7 +29,6 @@ import { notificationRoutes } from './routes/notifications.js'
 import { premiumRoutes } from './routes/premium.js'
 import { readingRoutes } from './routes/reading.js'
 import { seriesRoutes } from './routes/series.js'
-import { adultRoutes } from './routes/adult.js'
 import { StorageManager } from './services/storage/manager.js'
 import { storageRoutes } from './routes/storage.js'
 import { championRoutes } from './routes/champions.js'
@@ -99,27 +98,14 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
   })
   // Koneksi Redis & sinkron provider berjalan paralel (memotong cold start).
   const adapters = createProviders(cfg.providers)
-  const adultAdapters = createProviders(cfg.adultProviders) // konten 18+: layanan terpisah, tidak ikut katalog publik
   await Promise.all([
     Promise.race([new Promise(r => redis.once('ready', r)), new Promise(r => setTimeout(r, 3_000))]),
-    store.syncProviders([...adapters, ...adultAdapters].map(a => ({ key: a.key, name: a.name, baseUrl: a.baseUrl })))
+    store.syncProviders(adapters.map(a => ({ key: a.key, name: a.name, baseUrl: a.baseUrl })))
   ])
 
   // ---- domain ----
   const views = new ViewCounter(store, log, 15_000, cfg.serverless)
   const svc = new ScraperService({ adapters, cache: new Cache(redis, log), store, views, log, cfg })
-  // Store khusus dewasa: semua daftar lokal hanya memuat provider dewasa (default store tidak pernah memuatnya).
-  const withAdult = (i: number) => (args: unknown[]) => { args[i] = { ...(args[i] as object), adult: true }; return args }
-  const adultArgs: Record<string, (a: unknown[]) => unknown[]> = { latestLocal: withAdult(0), popular: withAdult(0), recommended: withAdult(0), browse: withAdult(0), searchLocal: withAdult(1), byGenre: withAdult(1) }
-  const adultStore = new Proxy(store, {
-    get(t, k, r) {
-      const v = Reflect.get(t, k, r)
-      if (typeof v !== 'function') return v
-      const fix = adultArgs[String(k)]
-      return (...args: unknown[]) => (v as (...a: unknown[]) => unknown).apply(t, fix ? fix(args) : args)
-    }
-  })
-  const adultSvc = new ScraperService({ adapters: adultAdapters, cache: new Cache(redis, log), store: adultStore, views, log, cfg })
   const warmer = new Warmer(svc, store, cfg.providers, log, { ...cfg.warmer, watchNew: push.configured }, storage)
 
   // ---- header keamanan di semua respons ----
@@ -225,8 +211,7 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
   await app.register(
     async v1 => {
       await v1.register(catalogRoutes, { svc })
-      await v1.register(seriesRoutes, { svc, auth, adultSvc })
-      await v1.register(adultRoutes, { auth, adultSvc })
+      await v1.register(seriesRoutes, { svc, auth })
       await v1.register(authRoutes, { auth, storage, xp })
       await v1.register(commentRoutes, { auth, comments })
       await v1.register(stickerRoutes, { stickers })
