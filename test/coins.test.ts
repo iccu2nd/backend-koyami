@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { COIN_RULES, STREAK_BONUS, earnAmount, streakBonusFor, streakRef, wibDayStr } from '../src/core/coins.js'
 import { CoinService } from '../src/services/coins.js'
 import { ShopService, checkPayload, ownedKey } from '../src/services/shop.js'
 
@@ -64,49 +63,6 @@ function fakeDb(users: Record<number, Partial<U>>) {
   const pool = { connect: async () => client, query: (s: string, p?: any[]) => client.query(s, p) } as any
   return { pool, state, client }
 }
-
-test('aturan: pengali Premium, tonggak streak, ref unik per rangkaian', () => {
-  assert.equal(earnAmount(COIN_RULES.daily, false), 10)
-  assert.equal(earnAmount(COIN_RULES.daily, true), 15)
-  assert.deepEqual([6, 7, 8, 30].map(streakBonusFor), [0, STREAK_BONUS[7], 0, STREAK_BONUS[30]])
-  const now = Date.parse('2026-12-10T12:00:00+07:00')
-  assert.equal(wibDayStr(now), '2026-12-10')
-  assert.equal(streakRef(7, now), 'm7:2026-12-04') // streak 7 hari yang berakhir 10 Des dimulai 4 Des
-  assert.equal(streakRef(7, now + DAY), 'm7:2026-12-05') // rangkaian lain -> ref lain
-})
-
-test('Coins harian: sekali per ref, Premium dapat 1,5x, tercatat di buku besar', async () => {
-  const db = fakeDb({ 1: {}, 2: { premium: true } })
-  const svc = new CoinService(db.pool)
-  assert.equal(await svc.earn(1, 'daily', '2026-12-10'), 10)
-  assert.equal(await svc.earn(1, 'daily', '2026-12-10'), 0) // ref sama -> tidak dobel
-  assert.equal(await svc.earn(1, 'readday', '2026-12-10'), 10) // jenis lain, ref sama -> boleh
-  assert.equal(await svc.earn(2, 'daily', '2026-12-10'), 15)
-  assert.equal(db.state.users.get(1)!.coins, 20)
-  assert.equal(db.state.users.get(2)!.coins, 15)
-  assert.deepEqual(db.state.ledger.map(l => [l.user, l.delta, l.balance, l.kind]), [[1, 10, 10, 'daily'], [1, 10, 20, 'readday'], [2, 15, 15, 'daily']])
-  assert.equal(db.client.released, 4) // tiap earn() memakai satu koneksi dan mengembalikannya
-})
-
-test('bonus streak: hanya tonggak, hanya bila sudah baca hari ini, sekali per rangkaian', async () => {
-  const db = fakeDb({ 1: {} })
-  const svc = new CoinService(db.pool)
-  const now = Date.parse('2026-12-10T12:00:00+07:00')
-  assert.equal(await svc.streakBonus(1, 6, true, now), 0)
-  assert.equal(await svc.streakBonus(1, 7, false, now), 0) // belum baca hari ini
-  assert.equal(await svc.streakBonus(1, 7, true, now), 50)
-  assert.equal(await svc.streakBonus(1, 7, true, now), 0) // laporan baca berikutnya di hari yang sama
-  assert.equal(db.state.users.get(1)!.coins, 50)
-})
-
-test('hadiah juara season: hanya Top 3, sekali per season', async () => {
-  const db = fakeDb({ 1: {}, 2: {} })
-  const svc = new CoinService(db.pool)
-  assert.equal(await svc.rewardSeason(3), 2) // peringkat 4 tidak dapat
-  assert.equal(await svc.rewardSeason(3), 0) // dijalankan ulang -> tidak dobel
-  assert.equal(db.state.users.get(1)!.coins, 500)
-  assert.equal(db.state.users.get(2)!.coins, 150)
-})
 
 test('beli Premium: saldo dipotong, masa Premium menumpuk, riwayat tercatat', async () => {
   const db = fakeDb({ 1: { coins: 400 } })

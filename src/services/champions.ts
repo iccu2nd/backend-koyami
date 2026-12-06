@@ -94,9 +94,7 @@ export class SeasonChampions {
   constructor(
     private readonly pool: Pool,
     private readonly log: FastifyBaseLogger,
-    private readonly push?: ChampionNotifier,
-    /** opsional: hadiah Coins untuk Top 3 tiap season berakhir */
-    private readonly coins?: { rewardSeason(season: number): Promise<number> }
+    private readonly push?: ChampionNotifier
   ) {}
 
   start(): void {
@@ -133,9 +131,6 @@ export class SeasonChampions {
         inserted = res.rowCount ?? res.rows?.length ?? 0
         await this.pool.query(PARTICIPANTS_SQL, [prev.startDay, current.startDay, prev.season]) // lencana Veteran
         if (inserted) await this.pool.query(EQUIP_SQL, [prev.season]).catch(() => undefined) // hadiah frame juara
-        // Hadiah Coins: idempotent per (juara, season), jadi aman dijalankan ulang walau `inserted` = 0 (mis. setelah restart)
-        const rewarded = await this.coins?.rewardSeason(prev.season).catch(e => (this.log.warn({ err: (e as Error).message }, 'season coin reward failed'), 0))
-        if (rewarded) this.log.info({ season: prev.season, rewarded }, 'season coin rewards granted')
         this.doneSeason = prev.season
         if (inserted) this.log.info({ season: prev.season, inserted }, 'season champions recorded')
       }

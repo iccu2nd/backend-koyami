@@ -25,7 +25,7 @@ interface NotificationItem {
 interface UnreadCount {
   /** notif + info */
   count: number
-  /** balasan + like yang belum dibaca */
+  /** balasan + like yang belum dibaca + permintaan teman yang belum dijawab */
   notif: number
   /** pengumuman aktif yang belum dibaca */
   info: number
@@ -94,7 +94,7 @@ export class NotificationService {
           id: String(r.id),
           kind: r.kind === 'like' ? 'like' : r.kind === 'friend' ? 'friend' : 'reply',
           at,
-          unread: at > seen,
+          unread: r.kind === 'friend' || at > seen,
           target: String(r.target),
           commentId: Number(r.cid),
           parentId: r.pid == null ? null : Number(r.pid),
@@ -106,14 +106,14 @@ export class NotificationService {
     }
   }
 
-  /** Jumlah belum dibaca: balasan + like + permintaan teman baru (sejak `notif_seen_at`) dan pengumuman aktif (sejak `info_seen_at`). */
+  /** Jumlah belum dibaca: balasan + like + permintaan teman yang belum dijawab (tetap menyala sampai diterima / ditolak) dan pengumuman aktif (sejak `info_seen_at`). */
   async unreadCount(userId: number): Promise<UnreadCount> {
     const { rows } = await this.pool.query(
       `SELECT (
          (SELECT count(*) FROM comments c WHERE c.created_at > u.notif_seen_at AND ${REPLY_COND.replace(/\$1/g, 'u.id')})
        + (SELECT count(*) FROM comment_votes v JOIN comments cm ON cm.id = v.comment_id
            WHERE v.created_at > u.notif_seen_at AND v.value = 1 AND v.user_id <> u.id AND cm.user_id = u.id)
-       + (SELECT count(*) FROM friendships fr WHERE NOT fr.accepted AND fr.requester <> u.id AND (fr.user_a = u.id OR fr.user_b = u.id) AND fr.created_at > u.notif_seen_at)
+       + (SELECT count(*) FROM friendships fr WHERE NOT fr.accepted AND fr.requester <> u.id AND (fr.user_a = u.id OR fr.user_b = u.id))
        )::int AS notif,
        (SELECT count(*) FROM announcements a WHERE a.active AND (a.expires_at IS NULL OR a.expires_at > now()) AND a.created_at > u.info_seen_at)::int AS info
        FROM users u WHERE u.id = $1`,

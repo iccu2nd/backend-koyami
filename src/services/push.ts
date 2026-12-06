@@ -198,6 +198,24 @@ export class PushService {
     return true
   }
 
+  /**
+   * Beri tahu seseorang bahwa temannya mengirim pesan pribadi. Data-only ke topic pribadi `u_<id>`;
+   * teks notifikasinya dirangkai di app, ketuk = buka chat dengan pengirim. Mengembalikan false bila push belum siap / dimatikan.
+   */
+  async directMessage(userId: number, fromId: number, fromName: string, body: string, msgId: number): Promise<boolean> {
+    if (!this.configured) return false
+    const st = await this.settings()
+    if (!st.enabled) return false
+    const m = await this.init()
+    if (!m) return false
+    await m.send({
+      topic: `u_${userId}`,
+      data: { type: 'dm', fromId: String(fromId), name: fromName.slice(0, 40), body: body.replace(/\s+/g, ' ').slice(0, 120), msgId: String(msgId) },
+      android: { priority: 'high', ttl: 3600 * 1000 }
+    })
+    return true
+  }
+
   /** Kirim notifikasi manual ke semua perangkat. Melempar Error berpesan jelas bila push belum siap / dimatikan. */
   async broadcast(p: { title: string; body: string; seriesId?: string | null }): Promise<void> {
     if (!this.configured) throw new Error('FIREBASE_SERVICE_ACCOUNT belum diisi di server')

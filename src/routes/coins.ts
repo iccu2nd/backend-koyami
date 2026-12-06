@@ -1,5 +1,4 @@
 import type { FastifyPluginAsync } from 'fastify'
-import { COIN_RULES, PREMIUM_COIN_MULT, SEASON_REWARD, STREAK_BONUS } from '../core/coins.js'
 import type { AuthService } from '../services/auth.js'
 import type { CoinService } from '../services/coins.js'
 
@@ -9,17 +8,15 @@ export const coinRoutes: FastifyPluginAsync<{ auth: AuthService; coins: CoinServ
     {
       schema: {
         tags: ['shop'],
-        summary: 'Saldo Coins + aturan cara mendapatkannya',
-        description:
-          'Coins didapat dari buka app harian (`daily`), membaca chapter pertama hari itu (`readday`), tonggak streak membaca (`streak`), dan hadiah juara season (`season`). ' +
-          'Premium mendapat pengali `premiumMult` untuk `daily` & `readday`. Dipakai sebagai alat bayar di Shop (`/shop`).'
+        summary: 'Saldo Coins',
+        description: 'Coins hanya bertambah dari owner (panel admin) dan dari giveaway pengguna lain; membaca, buka app, dan season tidak memberi Coins. Dipakai sebagai alat bayar di Shop (`/shop`).'
       },
       config: { rateLimit: { max: 60, timeWindow: '1 minute' } }
     },
     async (req, reply) => {
       const me = await auth.me(req.headers.authorization)
       void reply.header('cache-control', 'private, no-store')
-      return { data: { balance: me.coins, rules: { ...COIN_RULES, premiumMult: PREMIUM_COIN_MULT, streak: STREAK_BONUS, season: SEASON_REWARD } } }
+      return { data: { balance: me.coins } }
     }
   )
 

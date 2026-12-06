@@ -1,7 +1,7 @@
 import type { Pool, PoolClient } from 'pg'
 import { AppError, NotFoundError, ValidationError } from '../core/errors.js'
 import { isPremiumSql } from '../core/premium.js'
-import { COIN_RULES, MAX_COINS, SEASON_REWARD, earnAmount, streakBonusFor, streakRef, type CoinEarnKind } from '../core/coins.js'
+import { MAX_COINS } from '../core/coins.js'
 
 export class InsufficientCoinsError extends AppError {
   constructor() {
@@ -69,37 +69,6 @@ export class CoinService {
     const { rows } = await this.pool.query('SELECT coins FROM users WHERE id = $1', [userId])
     if (!rows[0]) throw new NotFoundError('Akun tidak ditemukan')
     return Number(rows[0].coins)
-  }
-
-  /** Coins harian otomatis (`daily` / `readday`); `ref` = penanda unik (mis. tanggal WIB) -> sekali per ref. Premium dapat pengali. Mengembalikan Coins yang masuk (0 = sudah pernah). */
-  async earn(userId: number, kind: CoinEarnKind, ref: string): Promise<number> {
-    return inTx(this.pool, async c => {
-      const { rows } = await c.query(`SELECT ${isPremiumSql()} AS premium FROM users WHERE id = $1`, [userId])
-      if (!rows[0]) return 0
-      const amount = earnAmount(COIN_RULES[kind], rows[0].premium === true)
-      const r = await postCoins(c, userId, amount, kind, ref, null)
-      return r ? amount : 0
-    })
-  }
-
-  /** Bonus tonggak streak (7/14/30/60/100 hari). Dipanggil dengan streak terbaru; hanya tonggak yang tepat dicapai yang memberi Coins, sekali per rangkaian. */
-  async streakBonus(userId: number, current: number, readToday: boolean, now = Date.now()): Promise<number> {
-    const amount = readToday ? streakBonusFor(current) : 0
-    if (!amount) return 0
-    return inTx(this.pool, async c => ((await postCoins(c, userId, amount, 'streak', streakRef(current, now), `Streak ${current} hari`)) ? amount : 0))
-  }
-
-  /** Hadiah juara season untuk Top 3 (idempotent: aman dijalankan ulang). Mengembalikan jumlah penerima baru. */
-  async rewardSeason(season: number): Promise<number> {
-    const { rows } = await this.pool.query('SELECT rank, user_id FROM season_winners WHERE season = $1 ORDER BY rank', [season])
-    let n = 0
-    for (const r of rows as { rank: number; user_id: number }[]) {
-      const amount = SEASON_REWARD[Number(r.rank)]
-      if (!amount) continue
-      const done = await inTx(this.pool, c => postCoins(c, Number(r.user_id), amount, 'season', `s${season}`, `Juara season ${season} (peringkat ${r.rank})`))
-      if (done) n++
-    }
-    return n
   }
 
   /** Riwayat terbaru dulu. `before` = id transaksi terakhir yang sudah dimuat (paging). */

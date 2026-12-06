@@ -2,7 +2,6 @@ import type { Pool } from 'pg'
 import { ValidationError } from '../core/errors.js'
 import { isPremiumSql, premiumXp, visibleFrame } from '../core/premium.js'
 import { PROVIDER_KEYS, type ProviderKey } from '../core/types.js'
-import type { CoinService } from './coins.js'
 import { CLIENT_KINDS, XP_RULES, levelFor, streakOf, seasonWindow, type Streak, type XpKind } from '../core/xp.js'
 
 const REF_RE = /^[a-z0-9_-]{2,20}:[^\s]{1,300}$/i
@@ -20,9 +19,7 @@ export class XpService {
 
   constructor(
     private readonly pool: Pool,
-    private readonly ownerEmails: string[] = [],
-    /** opsional: bila ada, buka app harian & baca pertama hari itu juga memberi Coins */
-    private readonly coins?: CoinService
+    private readonly ownerEmails: string[] = []
   ) {}
 
   /** Buang cache papan peringkat & 3 teratas (mis. setelah akun dihapus) supaya akun itu tidak tampil sampai cache kedaluwarsa. */
@@ -51,8 +48,6 @@ export class XpService {
       [userId, kind, ref, rule.xp, rule.perDay, premiumXp(rule.xp)]
     )
     const gained = rows.length ? Number(rows[0].gained ?? rule.xp) : 0
-    // Coins ikut aturan XP (sekali per ref, batas harian sama); kegagalan Coins tidak boleh menggagalkan XP.
-    if (gained > 0 && kind === 'daily') await this.coins?.earn(userId, 'daily', ref).catch(() => 0)
     return gained
   }
 
@@ -62,10 +57,8 @@ export class XpService {
     const kind = type as (typeof CLIENT_KINDS)[number]
     if (kind === 'daily') return this.award(userId, 'daily', wibDay())
     if (typeof ref !== 'string' || !REF_RE.test(ref) || !PROVIDER_KEYS.includes(ref.split(':')[0] as ProviderKey)) throw new ValidationError('Referensi tidak valid')
-    if (kind === 'read') {
-      // streak naik walau XP-nya 0 (chapter lama / kuota habis); Coins "baca pertama hari ini" hanya saat hari baca baru tercatat
-      if (await this.markReadDay(userId)) await this.coins?.earn(userId, 'readday', wibDay()).catch(() => 0)
-    }
+    // streak naik walau XP-nya 0 (chapter lama / kuota habis); membaca tidak memberi Coins
+    if (kind === 'read') await this.markReadDay(userId)
     return this.award(userId, kind, ref)
   }
 

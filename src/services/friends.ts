@@ -5,9 +5,16 @@ const USER_REPORT_REASONS = new Set(['spam', 'harassment', 'inappropriate', 'imp
 
 export type FriendStatus = 'self' | 'none' | 'incoming' | 'outgoing' | 'friends'
 export interface FriendState { status: FriendStatus; count: number }
-/** Pengirim push untuk permintaan pertemanan baru (diimplementasi PushService). */
+/** Pengirim push untuk permintaan pertemanan baru dan pesan pribadi (diimplementasi PushService). */
 export interface FriendRequestNotifier {
   friendRequest(userId: number, fromId: number, fromName: string): Promise<boolean>
+  directMessage?(userId: number, fromId: number, fromName: string, body: string, msgId: number): Promise<boolean>
+}
+
+/** Cuplikan pesan pribadi untuk notifikasi: kartu komik yang dibagikan dan stiker diberi teks biasa. */
+export function directPreview(body: string, sticker: string | null): string {
+  if (body.startsWith('koyami://komik?')) return 'Membagikan sebuah komik'
+  return body.trim() || (sticker ? 'Stiker' : '')
 }
 export interface Friend { id: number; username: string; displayName: string; avatarV: number; unread?: number }
 export interface DirectReplyRef { id: number; mine: boolean; body: string; sticker: string | null }
@@ -49,6 +56,18 @@ export class FriendService {
       const u = rows[0]
       if (!u) return
       await this.push!.friendRequest(to, from, String(u.display_name || u.username))
+    })().catch(() => {})
+  }
+
+  /** Fire-and-forget: gagal kirim push tak boleh menggagalkan pengiriman pesan. */
+  private notifyMessage(from: number, to: number, preview: string, msgId: number): void {
+    const push = this.push
+    if (!push?.directMessage) return
+    void (async () => {
+      const { rows } = await this.pool.query('SELECT username, display_name FROM users WHERE id = $1', [from])
+      const u = rows[0]
+      if (!u) return
+      await push.directMessage!(to, from, String(u.display_name || u.username), preview, msgId)
     })().catch(() => {})
   }
 
@@ -131,6 +150,7 @@ export class FriendService {
       'INSERT INTO direct_messages (sender, receiver, body, sticker_url, reply_to, reply_sender, reply_body, reply_sticker) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, created_at',
       [me, other, text, sticker, reply?.id ?? null, reply?.sender ?? null, reply?.body ?? null, reply?.sticker ?? null]
     )
+    this.notifyMessage(me, other, directPreview(text, sticker), Number(rows[0].id))
     return {
       id: Number(rows[0].id), mine: true, body: text, at: new Date(rows[0].created_at as string).getTime(), read: false, sticker,
       replyTo: reply ? { id: reply.id, mine: reply.sender === me, body: reply.body, sticker: reply.sticker } : null

@@ -83,7 +83,7 @@ export const friendRoutes: FastifyPluginAsync<{ auth: AuthService; friends: Frie
 
   app.post(
     '/friends/:id/messages',
-    { schema: { tags: ['friends'], summary: 'Kirim pesan ke teman (1–500 karakter; `stickerId` = stiker dari `GET /stickers`, teks boleh kosong bila ada stiker)', params, body: { type: 'object', additionalProperties: false, properties: { body: { type: 'string', maxLength: 500, default: '' }, stickerId: { type: 'integer', minimum: 1, nullable: true } } } }, config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
+    { schema: { tags: ['friends'], summary: 'Kirim pesan ke teman (1–500 karakter; `stickerId` = stiker dari `GET /stickers`, teks boleh kosong bila ada stiker; `replyTo` = id pesan yang dibalas, opsional)', params, body: { type: 'object', additionalProperties: false, properties: { body: { type: 'string', maxLength: 500, default: '' }, stickerId: { type: 'integer', minimum: 1, nullable: true }, replyTo: { type: 'integer', minimum: 1, nullable: true } } } }, config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
     async (req, reply) => {
       const me = await auth.me(req.headers.authorization)
       void reply.header('cache-control', 'no-store')
