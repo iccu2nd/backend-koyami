@@ -21,7 +21,7 @@ export const premiumCoins = (base: number): number => Math.ceil(base * PREMIUM_C
 export const MAX_COINS = 1_000_000_000_000
 
 /** Jenis catatan di buku besar. */
-export const COIN_KINDS = ['daily', 'readday', 'streak', 'season', 'purchase', 'admin', 'refund'] as const
+export const COIN_KINDS = ['daily', 'readday', 'streak', 'season', 'purchase', 'admin', 'refund', 'give', 'giveclaim', 'giverefund'] as const
 export type CoinKind = (typeof COIN_KINDS)[number]
 
 /** Bonus streak untuk panjang streak tepat `n` (0 bila bukan tonggak). */

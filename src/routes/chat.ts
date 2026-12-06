@@ -1,11 +1,12 @@
 import type { FastifyPluginAsync } from 'fastify'
 import type { AuthService } from '../services/auth.js'
 import type { ChatService } from '../services/chat.js'
+import type { GiveawayService } from '../services/giveaways.js'
 import { assertNotMuted } from './comments.js'
 
 const limit = (max: number) => ({ rateLimit: { max, timeWindow: '1 minute' } })
 
-export const chatRoutes: FastifyPluginAsync<{ auth: AuthService; chat: ChatService }> = async (app, { auth, chat }) => {
+export const chatRoutes: FastifyPluginAsync<{ auth: AuthService; chat: ChatService; giveaways: GiveawayService }> = async (app, { auth, chat, giveaways }) => {
   app.get(
     '/chat',
     {
@@ -15,6 +16,7 @@ export const chatRoutes: FastifyPluginAsync<{ auth: AuthService; chat: ChatServi
     },
     async (_req, reply) => {
       void reply.header('cache-control', 'no-store')
+      void giveaways.sweepSoon().catch(() => {})
       return { data: await chat.list() }
     }
   )

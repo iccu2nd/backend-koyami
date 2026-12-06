@@ -1,6 +1,7 @@
 import type { Pool } from 'pg'
 import { AppError, NotFoundError, ValidationError } from '../core/errors.js'
 import { isPremiumSql, visibleFrame } from '../core/premium.js'
+import { giveawayInfo, type GiveawayInfo } from '../core/giveaway.js'
 import { levelFor } from '../core/xp.js'
 import { withTopRank, type XpService } from './xp.js'
 
@@ -30,11 +31,13 @@ export interface ChatItem {
   createdAt: number
   /** null = pesan biasa */
   replyTo: ChatReplyRef | null
+  /** kartu giveaway Coins; null = pesan biasa */
+  giveaway: GiveawayInfo | null
   /** bentuk sama dengan `user` pada komentar, supaya app memakai lencana/level yang sama */
   user: { id: number; username: string; displayName: string; avatarV: number; level: number; verified: boolean; isOwner: boolean; premium: boolean; frame: string; topRank?: number }
 }
 
-const SELECT = `SELECT m.id, m.body, m.sticker_url, m.created_at, m.reply_to, m.reply_user, m.reply_body,
+const SELECT = `SELECT m.id, m.body, m.sticker_url, m.created_at, m.reply_to, m.reply_user, m.reply_body, m.giveaway_id,
                 COALESCE(m.reply_user_id, (SELECT q.user_id FROM chat_messages q WHERE q.id = m.reply_to)) AS reply_uid, u.id AS uid, u.username, u.email, u.display_name, u.xp, u.verified, ${isPremiumSql('u')} AS premium, u.frame, u.owned_styles, u.verified_hidden,
                 CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS avatar_v
                 FROM chat_messages m JOIN users u ON u.id = m.user_id`
@@ -65,7 +68,16 @@ export class ChatService {
     private readonly push?: ChatReplyNotifier
   ) {}
 
-  private item(r: any): ChatItem {
+  private async giveaways(rows: any[]): Promise<Map<number, GiveawayInfo>> {
+    const ids = [...new Set(rows.filter(r => r.giveaway_id != null).map(r => Number(r.giveaway_id)))]
+    const out = new Map<number, GiveawayInfo>()
+    if (!ids.length) return out
+    const { rows: g } = await this.pool.query('SELECT id, total, winners, mode, claimed, status, expires_at FROM giveaways WHERE id = ANY($1::bigint[])', [ids])
+    for (const r of g) out.set(Number(r.id), giveawayInfo(r))
+    return out
+  }
+
+  private item(r: any, gv: Map<number, GiveawayInfo> = new Map()): ChatItem {
     const email = String(r.email ?? '').toLowerCase()
     const isOwner = !!email && this.ownerEmails.includes(email)
     return {
@@ -74,6 +86,7 @@ export class ChatService {
       sticker: r.sticker_url ? String(r.sticker_url) : null,
       createdAt: new Date(r.created_at).getTime(),
       replyTo: r.reply_to != null ? { id: Number(r.reply_to), userName: r.reply_user ?? '', body: r.reply_body ?? '', userId: Number(r.reply_uid ?? 0) } : null,
+      giveaway: r.giveaway_id != null ? (gv.get(Number(r.giveaway_id)) ?? null) : null,
       user: {
         id: Number(r.uid), username: r.username, displayName: r.display_name ?? '', avatarV: Number(r.avatar_v ?? 0),
         level: levelFor(Number(r.xp ?? 0)).level, verified: (r.verified === true || isOwner) && r.verified_hidden !== true, isOwner, premium: r.premium === true, frame: visibleFrame(r.premium === true, r.frame, r.owned_styles)
@@ -84,7 +97,15 @@ export class ChatService {
   /** `CHAT_KEEP` pesan terakhir, urut lama → baru. */
   async list(): Promise<ChatItem[]> {
     const { rows } = await this.pool.query(`${SELECT} ORDER BY m.id DESC LIMIT $1`, [CHAT_KEEP])
-    return withTopRank(this.xp, rows.reverse().map(r => this.item(r)))
+    const gv = await this.giveaways(rows)
+    return withTopRank(this.xp, rows.reverse().map(r => this.item(r, gv)))
+  }
+
+  /** Satu pesan lengkap (dipakai setelah giveaway dibuat). */
+  async one(id: number): Promise<ChatItem> {
+    const { rows } = await this.pool.query(`${SELECT} WHERE m.id = $1`, [id])
+    if (!rows[0]) throw new NotFoundError('Pesan tidak ditemukan')
+    return (await withTopRank(this.xp, [this.item(rows[0], await this.giveaways(rows))]))[0]
   }
 
   /** Kirim pesan, lalu langsung hapus semua pesan yang lebih lama dari `CHAT_KEEP` terbaru (tabel tak pernah membengkak). */
@@ -104,7 +125,7 @@ export class ChatService {
       const q = await this.pool.query(`${SELECT} WHERE m.id = $1`, [replyToId])
       if (!q.rows[0]) throw new NotFoundError('Pesan yang dibalas sudah tidak ada')
       const it = this.item(q.rows[0])
-      reply = { id: it.id, userName: it.user.displayName || it.user.username, body: (it.body || (it.sticker ? 'Stiker' : '')).replace(/\s+/g, ' ').slice(0, QUOTE_LEN), userId: it.user.id }
+      reply = { id: it.id, userName: it.user.displayName || it.user.username, body: (it.body || (it.sticker ? 'Stiker' : q.rows[0].giveaway_id != null ? 'Bagi-bagi Coins' : '')).replace(/\s+/g, ' ').slice(0, QUOTE_LEN), userId: it.user.id }
     }
     const { rows } = await this.pool.query(
       'INSERT INTO chat_messages (user_id, body, reply_to, reply_user, reply_body, reply_user_id, sticker_url) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id',

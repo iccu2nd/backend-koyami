@@ -15,6 +15,7 @@ import { announcementRoutes } from './routes/announcements.js'
 import { authRoutes } from './routes/auth.js'
 import { catalogRoutes } from './routes/catalog.js'
 import { chatRoutes } from './routes/chat.js'
+import { giveawayRoutes } from './routes/giveaways.js'
 import { coinRoutes } from './routes/coins.js'
 import { friendRoutes } from './routes/friends.js'
 import { FriendService } from './services/friends.js'
@@ -35,6 +36,7 @@ import { xpRoutes } from './routes/xp.js'
 import { AnnouncementRepo } from './services/announcements.js'
 import { AuthService } from './services/auth.js'
 import { ChatService } from './services/chat.js'
+import { GiveawayService } from './services/giveaways.js'
 import { CoinService } from './services/coins.js'
 import { ShopService } from './services/shop.js'
 import { CommentService } from './services/comments.js'
@@ -164,6 +166,7 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
   const comments = new CommentService(pool, xp, cfg.auth.ownerEmails, push)
   const stickers = new StickerService(pool)
   const chat = new ChatService(pool, cfg.auth.ownerEmails, xp, push)
+  const giveaways = new GiveawayService(pool)
   const champions = new SeasonChampions(pool, log, push, coins)
   const reading = new ReadingService(pool)
   const announcements = new AnnouncementRepo(pool)
@@ -209,7 +212,8 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
       await v1.register(authRoutes, { auth, storage, xp })
       await v1.register(commentRoutes, { auth, comments })
       await v1.register(stickerRoutes, { stickers })
-      await v1.register(chatRoutes, { auth, chat })
+      await v1.register(chatRoutes, { auth, chat, giveaways })
+      await v1.register(giveawayRoutes, { auth, chat, giveaways })
       await v1.register(xpRoutes, { auth, xp, coins })
       await v1.register(coinRoutes, { auth, coins })
       await v1.register(friendRoutes, { auth, friends })
