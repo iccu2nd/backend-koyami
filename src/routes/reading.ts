@@ -49,7 +49,10 @@ export const readingRoutes: FastifyPluginAsync<{ auth: AuthService; reading: Rea
     async (req, reply) => {
       const q = req.query as { limit?: number; before?: number }
       void reply.header('cache-control', 'no-store')
-      return { data: await reading.list((req.params as { id: number }).id, q.limit ?? 30, q.before) }
+      const id = (req.params as { id: number }).id
+      // Pemilik akun tetap melihat daftar bacaannya sendiri walau disembunyikan dari publik (token opsional).
+      const own = req.headers.authorization ? await auth.me(req.headers.authorization).then(u => u.id === id).catch(() => false) : false
+      return { data: await reading.list(id, q.limit ?? 30, q.before, own) }
     }
   )
   app.put(

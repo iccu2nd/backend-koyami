@@ -67,16 +67,16 @@ export class ReadingService {
     return { items: rows.map((r: any) => ({ seriesId: String(r.series_id), title: String(r.title), cover: String(r.cover), provider: String(r.provider) })) }
   }
   /** Daftar baca seorang pengguna, terbaru dulu; lanjut dengan `before` = `readAt` item terakhir yang sudah dimuat. */
-  async list(userId: number, limit = 30, before?: number): Promise<{ hasMore: boolean; items: ReadingItem[] }> {
+  async list(userId: number, limit = 30, before?: number, own = false): Promise<{ hasMore: boolean; items: ReadingItem[] }> {
     const n = clampLimit(limit)
     const { rows } = await this.pool.query(
       `SELECT r.series_id, COALESCE(NULLIF(s.title, ''), r.title) AS title, COALESCE(s.cover, '') AS cover,
               split_part(r.series_id, ':', 1) AS provider, r.chapter_id, r.chapter_number, r.chapters_read, r.read_at
          FROM reading_progress r
          LEFT JOIN series s ON s.provider = split_part(r.series_id, ':', 1) AND s.ref = substr(r.series_id, position(':' in r.series_id) + 1)
-        WHERE r.user_id = $1 AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = r.user_id AND u.reading_hidden) AND ($2::double precision IS NULL OR r.read_at < to_timestamp($2::double precision / 1000.0))
+        WHERE r.user_id = $1 AND ($4::boolean OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = r.user_id AND u.reading_hidden)) AND ($2::double precision IS NULL OR r.read_at < to_timestamp($2::double precision / 1000.0))
         ORDER BY r.read_at DESC LIMIT $3`,
-      [userId, before ?? null, n + 1]
+      [userId, before ?? null, n + 1, own]
     )
     return {
       hasMore: rows.length > n,
