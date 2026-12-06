@@ -1,8 +1,8 @@
 /** Aturan XP & kurva level (murni, mudah diuji). */
 
 export const XP_RULES = {
-  /** membaca chapter (sekali per chapter) */
-  read: { xp: 40, perDay: 50 },
+  /** membaca chapter (sekali per chapter, tanpa batas harian) */
+  read: { xp: 40, perDay: 1_000_000 },
   /** komentar atau balasan */
   comment: { xp: 5, perDay: 10 },
   /** menambah seri ke pustaka (sekali per seri) */

@@ -87,7 +87,8 @@ export const friendRoutes: FastifyPluginAsync<{ auth: AuthService; friends: Frie
     async (req, reply) => {
       const me = await auth.me(req.headers.authorization)
       void reply.header('cache-control', 'no-store')
-      return { data: await friends.send(me.id, Number((req.params as { id: number }).id), (req.body as { body?: string; stickerId?: number | null }).body ?? '', (req.body as { stickerId?: number | null }).stickerId) }
+      const b = req.body as { body?: string; stickerId?: number | null; replyTo?: number | null }
+      return { data: await friends.send(me.id, Number((req.params as { id: number }).id), b.body ?? '', b.stickerId, b.replyTo) }
     }
   )
 }

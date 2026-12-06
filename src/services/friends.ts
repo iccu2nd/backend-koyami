@@ -10,7 +10,8 @@ export interface FriendRequestNotifier {
   friendRequest(userId: number, fromId: number, fromName: string): Promise<boolean>
 }
 export interface Friend { id: number; username: string; displayName: string; avatarV: number; unread?: number }
-export interface DirectMessage { id: number; mine: boolean; body: string; at: number; read: boolean; sticker: string | null }
+export interface DirectReplyRef { id: number; mine: boolean; body: string; sticker: string | null }
+export interface DirectMessage { id: number; mine: boolean; body: string; at: number; read: boolean; sticker: string | null; replyTo: DirectReplyRef | null }
 
 const pair = (a: number, b: number) => (a < b ? [a, b] : [b, a])
 const toFriend = (r: Record<string, unknown>): Friend => ({ id: Number(r.id), username: String(r.username), displayName: String(r.display_name ?? ''), avatarV: Number(r.avatar_v ?? 0), unread: Number(r.unread ?? 0) })
@@ -92,18 +93,21 @@ export class FriendService {
   async messages(me: number, other: number, after = 0, before = 0): Promise<DirectMessage[]> {
     await this.requireFriend(me, other)
     const { rows } = await this.pool.query(
-      `SELECT id, sender, body, created_at, read, sticker_url FROM direct_messages
+      `SELECT id, sender, body, created_at, read, sticker_url, reply_to, reply_sender, reply_body, reply_sticker FROM direct_messages
         WHERE LEAST(sender, receiver) = $1 AND GREATEST(sender, receiver) = $2 AND id > $3 AND ($4::bigint = 0 OR id < $4)
         ORDER BY id ${after > 0 ? 'ASC' : 'DESC'} LIMIT 50`,
       [...pair(me, other), after, before]
     )
     const last = rows.reduce((m, r) => Math.max(m, Number(r.id)), 0)
     if (last) await this.pool.query('UPDATE direct_messages SET read = true WHERE receiver = $1 AND sender = $2 AND NOT read AND id <= $3', [me, other, last])
-    const list = rows.map((r: Record<string, unknown>) => ({ id: Number(r.id), mine: Number(r.sender) === me, body: String(r.body), at: new Date(r.created_at as string).getTime(), read: r.read === true, sticker: r.sticker_url ? String(r.sticker_url) : null }))
+    const list = rows.map((r: Record<string, unknown>): DirectMessage => ({
+      id: Number(r.id), mine: Number(r.sender) === me, body: String(r.body), at: new Date(r.created_at as string).getTime(), read: r.read === true, sticker: r.sticker_url ? String(r.sticker_url) : null,
+      replyTo: r.reply_to != null ? { id: Number(r.reply_to), mine: Number(r.reply_sender) === me, body: String(r.reply_body ?? ''), sticker: r.reply_sticker ? String(r.reply_sticker) : null } : null
+    }))
     return after > 0 ? list : list.reverse()
   }
 
-  async send(me: number, other: number, body: unknown, stickerId?: number | null): Promise<DirectMessage> {
+  async send(me: number, other: number, body: unknown, stickerId?: number | null, replyToId?: number | null): Promise<DirectMessage> {
     const text = typeof body === 'string' ? body.trim() : ''
     if (text.length > 500) throw new ValidationError('Pesan maksimal 500 karakter')
     let sticker: string | null = null
@@ -114,8 +118,23 @@ export class FriendService {
     }
     if (!text && !sticker) throw new ValidationError('Pesan 1–500 karakter')
     await this.requireFriend(me, other)
-    const { rows } = await this.pool.query('INSERT INTO direct_messages (sender, receiver, body, sticker_url) VALUES ($1, $2, $3, $4) RETURNING id, created_at', [me, other, text, sticker])
-    return { id: Number(rows[0].id), mine: true, body: text, at: new Date(rows[0].created_at as string).getTime(), read: false, sticker }
+    let reply: { id: number; sender: number; body: string; sticker: string | null } | null = null
+    if (replyToId != null) {
+      const q = await this.pool.query(
+        'SELECT id, sender, body, sticker_url FROM direct_messages WHERE id = $1 AND LEAST(sender, receiver) = $2 AND GREATEST(sender, receiver) = $3',
+        [replyToId, ...pair(me, other)]
+      )
+      if (!q.rows[0]) throw new NotFoundError('Pesan yang dibalas sudah tidak ada')
+      reply = { id: Number(q.rows[0].id), sender: Number(q.rows[0].sender), body: String(q.rows[0].body), sticker: q.rows[0].sticker_url ? String(q.rows[0].sticker_url) : null }
+    }
+    const { rows } = await this.pool.query(
+      'INSERT INTO direct_messages (sender, receiver, body, sticker_url, reply_to, reply_sender, reply_body, reply_sticker) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, created_at',
+      [me, other, text, sticker, reply?.id ?? null, reply?.sender ?? null, reply?.body ?? null, reply?.sticker ?? null]
+    )
+    return {
+      id: Number(rows[0].id), mine: true, body: text, at: new Date(rows[0].created_at as string).getTime(), read: false, sticker,
+      replyTo: reply ? { id: reply.id, mine: reply.sender === me, body: reply.body, sticker: reply.sticker } : null
+    }
   }
 
   /** Hapus pesan milikmu sendiri di chat pribadi (hilang untuk kedua pihak). Pesan orang lain tidak bisa dihapus. */
