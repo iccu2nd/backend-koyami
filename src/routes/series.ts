@@ -1,6 +1,8 @@
 import type { FastifyPluginAsync } from 'fastify'
 import type { AuthService } from '../services/auth.js'
 import type { ScraperService } from '../services/scraper.js'
+import { isAdultProvider } from '../core/types.js'
+import { requireAdult } from './adult.js'
 import { R, idParam } from './schemas.js'
 
 const publicCache = (seconds: number, edge = seconds) => ({
@@ -10,7 +12,8 @@ const publicCache = (seconds: number, edge = seconds) => ({
 const NO_STORE = { 'cache-control': 'no-store' }
 const wantsRefresh = (q: unknown) => (q as { refresh?: string } | undefined)?.refresh === '1'
 
-export const seriesRoutes: FastifyPluginAsync<{ svc: ScraperService; auth: AuthService }> = async (app, { svc, auth }) => {
+export const seriesRoutes: FastifyPluginAsync<{ svc: ScraperService; auth: AuthService; adultSvc: ScraperService }> = async (app, { svc, auth, adultSvc }) => {
+  const adultId = (id: string) => isAdultProvider(id.split(':')[0])
   const seriesId = idParam('Id seri unified, mis. "shinigami:<uuid>", "lumos:<slug>", "kiryuu:<slug>"')
 
   app.get<{ Params: { id: string } }>(
@@ -26,6 +29,10 @@ export const seriesRoutes: FastifyPluginAsync<{ svc: ScraperService; auth: AuthS
     },
     async (req, reply) => {
       const refresh = wantsRefresh(req.query)
+      if (adultId(req.params.id)) {
+        await requireAdult(auth, req) // 18+: tidak pernah di-cache publik
+        return reply.headers({ 'cache-control': 'private, no-store' }).send(await adultSvc.detail(req.params.id, refresh))
+      }
       return reply.headers(refresh ? NO_STORE : publicCache(300, 60)).send(await svc.detail(req.params.id, refresh))
     }
   )
@@ -45,6 +52,10 @@ export const seriesRoutes: FastifyPluginAsync<{ svc: ScraperService; auth: AuthS
     },
     async (req, reply) => {
       const refresh = wantsRefresh(req.query)
+      if (adultId(req.params.id)) {
+        await requireAdult(auth, req)
+        return reply.headers({ 'cache-control': 'private, no-store' }).send(await adultSvc.chapter(req.params.id, refresh))
+      }
       return reply.headers(refresh ? NO_STORE : publicCache(900, 3600)).send(await svc.chapter(req.params.id, refresh))
     }
   )

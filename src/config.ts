@@ -1,5 +1,5 @@
 import { parseTrustProxy } from './core/security.js'
-import { PROVIDER_KEYS } from './core/types.js'
+import { ADULT_PROVIDERS, PROVIDER_KEYS, isAdultProvider } from './core/types.js'
 
 const env = process.env
 const min = (n: number) => n * 60_000
@@ -53,7 +53,9 @@ export const config = {
   },
   pgPoolMax: serverless ? 2 : 10,
   autoMigrate: !serverless,
-  providers: [...PROVIDER_KEYS],
+  providers: PROVIDER_KEYS.filter(k => !isAdultProvider(k)),
+  /** Provider dewasa: dilayani ScraperService terpisah (lihat app.ts), tidak ikut warmer/katalog publik. */
+  adultProviders: [...ADULT_PROVIDERS],
   /** Per IP. Operator seluler memakai CGNAT (banyak pengguna satu IP), dan Home saja memicu ±25 request, jadi 120 mudah kena 429. */
   rateLimitMax: 300,
   /** Batas total menunggu satu provider saat fan-out. Lebih ketat = respons lebih cepat saat upstream lambat. */
