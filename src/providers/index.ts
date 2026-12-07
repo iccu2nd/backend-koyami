@@ -2,11 +2,13 @@ import type { ProviderAdapter, ProviderKey } from '../core/types.js'
 import { createLumos } from './lumos.js'
 import { createKiryuu } from './kiryuu.js'
 import { createShinigami } from './shinigami.js'
+import { createVyntex } from './vyntex.js'
 
 const factories: Record<ProviderKey, () => ProviderAdapter> = {
   lumos: createLumos,
   shinigami: createShinigami,
-  kiryuu: createKiryuu
+  kiryuu: createKiryuu,
+  vyntex: createVyntex
 }
 
 /** Urutan `keys` = prioritas provider. */

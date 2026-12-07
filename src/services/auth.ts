@@ -45,6 +45,11 @@ export interface AuthUser {
   /** pengguna menyembunyikan daftar "Sedang dibaca" dari profil publik */
   readingHidden: boolean
   favoritesHidden: boolean
+  /**
+   * Tampilkan konten 18+ (provider/genre Adult). Hanya berarti bila Premium aktif;
+   * non-Premium selalu dianggap false di respons meskipun kolom DB masih true.
+   */
+  adultEnabled: boolean
   /** dibisukan sampai kapan (epoch ms); 0 = tidak dibisukan. Selama dibisukan tidak bisa berkomentar. */
   mutedUntil: number
   /** alasan bisu dari owner ('' bila tidak ada) */
@@ -86,9 +91,9 @@ type Log = { warn: (o: object, m?: string) => void; error: (o: object, m?: strin
 
 /** Username hanya boleh diganti sekali per 7 hari. */
 const USERNAME_COOLDOWN_DAYS = 7
-const COLS = `id, username, email, display_name AS "displayName", bio, xp, coins, owned_styles AS "ownedStyles", verified, ${isPremiumSql()} AS premium, CASE WHEN premium_until IS NOT NULL AND premium_until > now() THEN (EXTRACT(EPOCH FROM premium_until) * 1000)::bigint ELSE 0 END AS "premiumUntil", theme, frame, card, member_no AS "memberNo", verified_hidden AS "verifiedHidden", reading_hidden AS "readingHidden", favorites_hidden AS "favoritesHidden", CASE WHEN avatar IS NULL THEN 0 ELSE avatar_v END AS "avatarV", COALESCE(GREATEST(0, CEIL(EXTRACT(EPOCH FROM (username_changed_at + interval '${USERNAME_COOLDOWN_DAYS} days' - now()))))::int, 0) AS "usernameCooldownSec", banned_at AS "bannedAt", ban_reason AS "banReason", muted_until AS "mutedUntil", mute_reason AS "muteReason", token_version AS "tokenVersion"`
+const COLS = `id, username, email, display_name AS "displayName", bio, xp, coins, owned_styles AS "ownedStyles", verified, ${isPremiumSql()} AS premium, CASE WHEN premium_until IS NOT NULL AND premium_until > now() THEN (EXTRACT(EPOCH FROM premium_until) * 1000)::bigint ELSE 0 END AS "premiumUntil", theme, frame, card, member_no AS "memberNo", verified_hidden AS "verifiedHidden", reading_hidden AS "readingHidden", favorites_hidden AS "favoritesHidden", adult_enabled AS "adultEnabled", CASE WHEN avatar IS NULL THEN 0 ELSE avatar_v END AS "avatarV", COALESCE(GREATEST(0, CEIL(EXTRACT(EPOCH FROM (username_changed_at + interval '${USERNAME_COOLDOWN_DAYS} days' - now()))))::int, 0) AS "usernameCooldownSec", banned_at AS "bannedAt", ban_reason AS "banReason", muted_until AS "mutedUntil", mute_reason AS "muteReason", token_version AS "tokenVersion"`
 
-type Row = { id: number; username: string; displayName?: string | null; bio?: string | null; xp?: number; coins?: number | string | null; ownedStyles?: string[] | null; verified?: boolean; premium?: boolean; premiumUntil?: number | string | null; theme?: string | null; frame?: string | null; card?: string | null; memberNo?: number | null; verifiedHidden?: boolean; readingHidden?: boolean; favoritesHidden?: boolean; avatarV?: number; usernameCooldownSec?: number | string | null; email?: string | null; bannedAt?: Date | string | null; banReason?: string | null; mutedUntil?: Date | string | null; muteReason?: string | null; tokenVersion?: number | null }
+type Row = { id: number; username: string; displayName?: string | null; bio?: string | null; xp?: number; coins?: number | string | null; ownedStyles?: string[] | null; verified?: boolean; premium?: boolean; premiumUntil?: number | string | null; theme?: string | null; frame?: string | null; card?: string | null; memberNo?: number | null; verifiedHidden?: boolean; readingHidden?: boolean; favoritesHidden?: boolean; adultEnabled?: boolean; avatarV?: number; usernameCooldownSec?: number | string | null; email?: string | null; bannedAt?: Date | string | null; banReason?: string | null; mutedUntil?: Date | string | null; muteReason?: string | null; tokenVersion?: number | null }
 /** Waktu bisu (epoch ms) bila masih berlaku, selain itu 0. */
 const mutedUntilMs = (v: Date | string | null | undefined, now = Date.now()): number => {
   const t = v ? new Date(v).getTime() : 0
@@ -134,6 +139,8 @@ const toUser = (r: Row, ownerEmails: string[] = []): AuthUser => {
   verifiedHidden: r.verifiedHidden === true,
   readingHidden: r.readingHidden === true,
   favoritesHidden: r.favoritesHidden === true,
+  // Non-Premium: selalu false di API (meski kolom DB masih true setelah langganan habis).
+  adultEnabled: r.premium === true && r.adultEnabled === true,
   mutedUntil: mutedUntilMs(r.mutedUntil),
   muteReason: r.muteReason ?? '',
   usernameCooldownSec: Number(r.usernameCooldownSec ?? 0),
@@ -207,13 +214,26 @@ export class AuthService {
    * Ubah nama tampilan dan/atau username. Nama bebas (maks. 30 karakter, kosong = hapus).
    * Username hanya boleh diganti bila sudah lewat 7 hari sejak penggantian terakhir (dicek atomik di SQL).
    */
-  async updateProfile(userId: number, patch: { displayName?: string | null; username?: string | null; bio?: string | null; verifiedHidden?: boolean; readingHidden?: boolean; favoritesHidden?: boolean }): Promise<AuthUser> {
+  async updateProfile(
+    userId: number,
+    patch: {
+      displayName?: string | null
+      username?: string | null
+      bio?: string | null
+      verifiedHidden?: boolean
+      readingHidden?: boolean
+      favoritesHidden?: boolean
+      adultEnabled?: boolean
+    }
+  ): Promise<AuthUser> {
     const setHideFav = typeof patch.favoritesHidden === 'boolean'
     const hideFav = patch.favoritesHidden === true
     const setHideRead = typeof patch.readingHidden === 'boolean'
     const hideRead = patch.readingHidden === true
     const setHide = typeof patch.verifiedHidden === 'boolean'
     const hide = patch.verifiedHidden === true
+    const setAdult = typeof patch.adultEnabled === 'boolean'
+    const adultOn = patch.adultEnabled === true
     let setName = false
     let name: string | null = null
     if (patch.displayName != null) {
@@ -243,7 +263,21 @@ export class AuthService {
       if (!USERNAME_RE.test(username)) throw new ValidationError(USERNAME_MSG)
       setUser = true
     }
-    if (!setName && !setUser && !setBio && !setHide && !setHideRead && !setHideFav) throw new ValidationError('Tidak ada perubahan')
+    if (!setName && !setUser && !setBio && !setHide && !setHideRead && !setHideFav && !setAdult) {
+      throw new ValidationError('Tidak ada perubahan')
+    }
+
+    // Konten 18+: hanya Premium yang boleh mengaktifkan. Mematikan (false) selalu diizinkan.
+    if (setAdult && adultOn) {
+      const { rows } = await this.pool.query<{ premium: boolean }>(
+        `SELECT ${isPremiumSql()} AS premium FROM users WHERE id = $1`,
+        [userId]
+      )
+      if (!rows[0]) throw new UnauthorizedError('Akun tidak ditemukan')
+      if (rows[0].premium !== true) {
+        throw new AppError(403, 'PREMIUM_REQUIRED', 'Pengaturan konten 18+ khusus Premium')
+      }
+    }
 
     if (setUser) {
       const { rows } = await this.pool.query('SELECT ' + COLS + ' FROM users WHERE id = $1', [userId])
@@ -251,7 +285,9 @@ export class AuthService {
       if (!now) throw new UnauthorizedError('Akun tidak ditemukan')
       if (now.username === username) setUser = false // sama persis: tidak dihitung sebagai penggantian
       else if (Number(now.usernameCooldownSec ?? 0) > 0) throw this.cooldownError(Number(now.usernameCooldownSec))
-      if (!setName && !setUser && !setBio && !setHide && !setHideRead && !setHideFav) return toUser(now, this.cfg.ownerEmails)
+      if (!setName && !setUser && !setBio && !setHide && !setHideRead && !setHideFav && !setAdult) {
+        return toUser(now, this.cfg.ownerEmails)
+      }
     }
 
     try {
@@ -263,10 +299,11 @@ export class AuthService {
            username_changed_at = CASE WHEN $4::boolean THEN now() ELSE username_changed_at END,
            verified_hidden = CASE WHEN $8::boolean THEN $9::boolean ELSE verified_hidden END,
            reading_hidden = CASE WHEN $10::boolean THEN $11::boolean ELSE reading_hidden END,
-           favorites_hidden = CASE WHEN $12::boolean THEN $13::boolean ELSE favorites_hidden END
+           favorites_hidden = CASE WHEN $12::boolean THEN $13::boolean ELSE favorites_hidden END,
+           adult_enabled = CASE WHEN $14::boolean THEN $15::boolean ELSE adult_enabled END
          WHERE id = $1 AND (NOT $4::boolean OR username_changed_at IS NULL OR username_changed_at <= now() - interval '${USERNAME_COOLDOWN_DAYS} days')
          RETURNING ` + COLS,
-        [userId, setName, name, setUser, username, setBio, bio, setHide, hide, setHideRead, hideRead, setHideFav, hideFav]
+        [userId, setName, name, setUser, username, setBio, bio, setHide, hide, setHideRead, hideRead, setHideFav, hideFav, setAdult, adultOn]
       )
       if (rows[0]) return toUser(rows[0], this.cfg.ownerEmails)
     } catch (e) {
