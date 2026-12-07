@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify'
 import { USER_CONTENT_CSP } from '../core/security.js'
 import { MAX_AVATAR_BYTES, isJpeg } from '../core/util.js'
-import { AppError, NotFoundError, ValidationError } from '../core/errors.js'
+import { NotFoundError, ValidationError } from '../core/errors.js'
 import type { AuthService } from '../services/auth.js'
 import type { XpService } from '../services/xp.js'
 import { assertBlobAllowed, type StorageGuard } from '../services/storage/policy.js'

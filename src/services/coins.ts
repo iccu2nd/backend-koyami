@@ -1,6 +1,5 @@
 import type { Pool, PoolClient } from 'pg'
 import { AppError, NotFoundError, ValidationError } from '../core/errors.js'
-import { isPremiumSql } from '../core/premium.js'
 import { MAX_COINS } from '../core/coins.js'
 
 export class InsufficientCoinsError extends AppError {
