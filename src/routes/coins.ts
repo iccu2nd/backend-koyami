@@ -9,7 +9,7 @@ export const coinRoutes: FastifyPluginAsync<{ auth: AuthService; coins: CoinServ
       schema: {
         tags: ['shop'],
         summary: 'Saldo Coins',
-        description: 'Coins hanya bertambah dari owner (panel admin) dan dari giveaway pengguna lain; membaca, buka app, dan season tidak memberi Coins. Dipakai sebagai alat bayar di Shop (`/shop`).'
+        description: 'Coins didapat dari buka app harian, membaca (hari baca pertama + bonus streak), juara season Top 3, owner (panel admin), dan giveaway pengguna lain. Dipakai sebagai alat bayar di Shop (`/shop`).'
       },
       config: { rateLimit: { max: 60, timeWindow: '1 minute' } }
     },

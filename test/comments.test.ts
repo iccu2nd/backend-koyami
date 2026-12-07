@@ -236,7 +236,8 @@ test('XpService: ledger (sekali per ref + batas harian) dan validasi laporan dar
   assert.equal(calls.length - before, 2, 'streak tetap dicatat walau XP 0')
   granted = true
   await svc.report(7, 'daily', undefined)
-  assert.match(calls.at(-1)[2], /^\d{4}-\d{2}-\d{2}$/) // ref = tanggal WIB
+  assert.ok(calls.some(c => /^\d{4}-\d{2}-\d{2}$/.test(String(c[2])))) // ref XP = tanggal WIB
+  assert.ok(calls.some(c => c[2] === 'daily' && c[1] === 2), 'buka harian juga memberi Coins')
   await assert.rejects(svc.report(7, 'comment', 'x:y'), /tidak valid/) // jenis server-only ditolak
   await assert.rejects(svc.report(7, 'read', 'tanpa titik dua'), /Referensi/)
   await assert.rejects(svc.report(7, 'bookmark', undefined), /Referensi/)

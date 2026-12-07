@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger } from 'fastify'
 import type { Pool } from 'pg'
+import { COIN_REWARDS } from '../core/coins.js'
 import { seasonWindow } from '../core/xp.js'
 
 /** Pengirim push juara (diimplementasi PushService). Mengembalikan true bila benar-benar terkirim. */
@@ -73,6 +74,20 @@ UPDATE users u SET frame = 'champ' || w.rank
   FROM season_winners w
  WHERE w.season = $1 AND w.user_id = u.id AND (u.frame IS NULL OR u.frame = '')`
 
+/** Hadiah Coins juara season (Top 3): atomik & idempotent lewat indeks unik (user, kind, ref). */
+const COIN_SQL = `
+WITH w AS (
+  SELECT w.user_id, CASE w.rank WHEN 1 THEN $2::bigint WHEN 2 THEN $3::bigint ELSE $4::bigint END AS amt
+    FROM season_winners w WHERE w.season = $1::int
+), l AS (
+  SELECT u.id, u.coins, w.amt FROM users u JOIN w ON w.user_id = u.id FOR UPDATE OF u
+), ins AS (
+  INSERT INTO coin_transactions (user_id, delta, balance, kind, ref, note)
+  SELECT id, amt, coins + amt, 'season', 'season:' || $1::text, 'Hadiah juara season ' || $1::text FROM l WHERE amt > 0
+  ON CONFLICT DO NOTHING RETURNING user_id, delta
+)
+UPDATE users u SET coins = u.coins + ins.delta FROM ins WHERE u.id = ins.user_id`
+
 /** Peringkat berjalan + selisih XP untuk melewati satu peringkat di atas (+1: seri dimenangkan yang lebih dulu). */
 const ENDING_SQL = `
 WITH r AS (${RANKED})
@@ -131,6 +146,8 @@ export class SeasonChampions {
         inserted = res.rowCount ?? res.rows?.length ?? 0
         await this.pool.query(PARTICIPANTS_SQL, [prev.startDay, current.startDay, prev.season]) // lencana Veteran
         if (inserted) await this.pool.query(EQUIP_SQL, [prev.season]).catch(() => undefined) // hadiah frame juara
+        const r = COIN_REWARDS.season
+        await this.pool.query(COIN_SQL, [prev.season, r[1], r[2], r[3]]).catch(e => this.log.warn({ err: (e as Error).message }, 'season coins failed')) // hadiah Coins (aman diulang)
         this.doneSeason = prev.season
         if (inserted) this.log.info({ season: prev.season, inserted }, 'season champions recorded')
       }

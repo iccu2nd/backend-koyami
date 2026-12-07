@@ -38,7 +38,9 @@ export const giveawayRoutes: FastifyPluginAsync<{ auth: AuthService; chat: ChatS
       void reply.header('cache-control', 'no-store')
       const b = req.body as { total: number; winners: number; mode: string; message?: string }
       const made = await giveaways.create(user.id, b)
-      return { data: { message: await chat.one(made.messageId), balance: made.balance } }
+      const message = await chat.one(made.messageId)
+      chat.notify()
+      return { data: { message, balance: made.balance } }
     }
   )
 
@@ -48,7 +50,9 @@ export const giveawayRoutes: FastifyPluginAsync<{ auth: AuthService; chat: ChatS
     async (req, reply) => {
       const user = await auth.me(req.headers.authorization)
       void reply.header('cache-control', 'no-store')
-      return { data: await giveaways.claim(user.id, (req.params as { id: number }).id) }
+      const res = await giveaways.claim(user.id, (req.params as { id: number }).id)
+      chat.notify()
+      return { data: res }
     }
   )
 

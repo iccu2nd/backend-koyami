@@ -20,6 +20,8 @@ import { giveawayRoutes } from './routes/giveaways.js'
 import { coinRoutes } from './routes/coins.js'
 import { friendRoutes } from './routes/friends.js'
 import { FriendService } from './services/friends.js'
+import { Hub } from './services/hub.js'
+import { wsRoutes } from './routes/ws.js'
 import { shopRoutes } from './routes/shop.js'
 import { adminShopRoutes } from './routes/adminShop.js'
 import { commentRoutes } from './routes/comments.js'
@@ -163,11 +165,12 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
   const auth = new AuthService(pool, cfg.auth, log)
   const coins = new CoinService(pool)
   const shop = new ShopService(pool)
-  const friends = new FriendService(pool, push)
+  const hub = new Hub()
+  const friends = new FriendService(pool, push, hub)
   const xp = new XpService(pool, cfg.auth.ownerEmails)
   const comments = new CommentService(pool, xp, cfg.auth.ownerEmails, push)
   const stickers = new StickerService(pool)
-  const chat = new ChatService(pool, cfg.auth.ownerEmails, xp, push)
+  const chat = new ChatService(pool, cfg.auth.ownerEmails, xp, push, hub)
   const giveaways = new GiveawayService(pool)
   const champions = new SeasonChampions(pool, log, push)
   const reading = new ReadingService(pool)
@@ -207,6 +210,10 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
 
   // ---- routes ----
   app.get('/', { schema: { hide: true } }, async (_req, reply) => (docs ? reply.redirect('/docs') : reply.send({ name: 'Unified Scraper API' })))
+  if (!cfg.serverless) {
+    const { default: websocket } = await import('@fastify/websocket')
+    await app.register(websocket, { options: { maxPayload: 1024 } })
+  }
   await app.register(systemRoutes, { store, redis, storage })
   await app.register(
     async v1 => {
@@ -220,6 +227,7 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
       await v1.register(xpRoutes, { auth, xp })
       await v1.register(coinRoutes, { auth, coins })
       await v1.register(friendRoutes, { auth, friends })
+      if (!cfg.serverless) await v1.register(wsRoutes, { auth, hub })
       await v1.register(shopRoutes, { auth, shop })
       await v1.register(championRoutes, { champions, cronSecret: cfg.storage.cronSecret })
       await v1.register(premiumRoutes, { auth, premium })
@@ -244,6 +252,7 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
     if (cfg.warmer.enabled) warmer.start()
   })
   app.addHook('onClose', async () => {
+    hub.closeAll()
     warmer.stop()
     storage.stop()
     champions.stop()

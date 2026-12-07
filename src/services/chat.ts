@@ -3,6 +3,7 @@ import { AppError, NotFoundError, ValidationError } from '../core/errors.js'
 import { isPremiumSql, visibleFrame } from '../core/premium.js'
 import { giveawayInfo, type GiveawayInfo } from '../core/giveaway.js'
 import { levelFor } from '../core/xp.js'
+import type { Hub } from './hub.js'
 import { withTopRank, type XpService } from './xp.js'
 
 /** Jumlah pesan yang disimpan & dikirim ke app. Yang lebih lama dihapus otomatis tiap ada pesan baru. */
@@ -65,8 +66,14 @@ export class ChatService {
     private readonly pool: Pool,
     private readonly ownerEmails: string[] = [],
     private readonly xp?: XpService,
-    private readonly push?: ChatReplyNotifier
+    private readonly push?: ChatReplyNotifier,
+    private readonly hub?: Hub
   ) {}
+
+  /** Beri tahu semua koneksi realtime bahwa isi chat berubah (app mengambil ulang daftar). */
+  notify(): void {
+    this.hub?.broadcast({ t: 'chat' })
+  }
 
   private async giveaways(rows: any[]): Promise<Map<number, GiveawayInfo>> {
     const ids = [...new Set(rows.filter(r => r.giveaway_id != null).map(r => Number(r.giveaway_id)))]
@@ -137,6 +144,7 @@ export class ChatService {
       .catch(() => {})
     const full = await this.pool.query(`${SELECT} WHERE m.id = $1`, [rows[0].id])
     const item = (await withTopRank(this.xp, [this.item(full.rows[0])]))[0]
+    this.notify()
     // Beri tahu yang dibalas lewat push (bukan membalas diri sendiri). Fire-and-forget: gagal kirim push tak boleh menggagalkan pesan.
     if (reply && reply.userId > 0 && reply.userId !== userId) {
       void this.push?.chatReply(reply.userId, item.user.displayName || item.user.username, item.body || 'Stiker', item.id).catch(() => {})
@@ -155,5 +163,6 @@ export class ChatService {
   async remove(userId: number, isOwner: boolean, id: number): Promise<void> {
     const r = await this.pool.query('DELETE FROM chat_messages WHERE id = $1 AND ($2::boolean OR user_id = $3)', [id, isOwner, userId])
     if (!r.rowCount) throw new NotFoundError('Pesan tidak ditemukan')
+    this.notify()
   }
 }

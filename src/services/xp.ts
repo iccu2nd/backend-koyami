@@ -2,6 +2,7 @@ import type { Pool } from 'pg'
 import { ValidationError } from '../core/errors.js'
 import { isPremiumSql, premiumXp, visibleFrame } from '../core/premium.js'
 import { PROVIDER_KEYS, type ProviderKey } from '../core/types.js'
+import { COIN_REWARDS, MAX_COINS, streakBonus } from '../core/coins.js'
 import { CLIENT_KINDS, XP_RULES, levelFor, streakOf, seasonWindow, type Streak, type XpKind } from '../core/xp.js'
 
 const REF_RE = /^[a-z0-9_-]{2,20}:[^\s]{1,300}$/i
@@ -9,6 +10,15 @@ const REF_RE = /^[a-z0-9_-]{2,20}:[^\s]{1,300}$/i
 const wibDay = (now = Date.now()) => new Date(now + 7 * 3600_000).toISOString().slice(0, 10)
 
 /** Pemberian XP: tiap (user, jenis, ref) hanya sekali + batas harian per jenis; dicatat di xp_events. */
+/** Kredit Coins sekali jalan (atomik): kunci baris user, catat di buku besar (unik per user+kind+ref), lalu naikkan saldo. Mengembalikan Coins yang didapat (0 = sudah pernah). */
+const COIN_SQL = `WITH u AS (SELECT id, coins FROM users WHERE id = $1::int FOR UPDATE),
+ ins AS (
+   INSERT INTO coin_transactions (user_id, delta, balance, kind, ref, note)
+   SELECT u.id, $2::bigint, u.coins + $2::bigint, $3::text, $4::text, $5::text FROM u WHERE u.coins + $2::bigint <= $6::bigint
+   ON CONFLICT DO NOTHING RETURNING delta
+ )
+ UPDATE users SET coins = coins + (SELECT delta FROM ins) WHERE id = $1::int AND EXISTS (SELECT 1 FROM ins) RETURNING (SELECT delta FROM ins) AS gained`
+
 const BOARD_TTL_MS = 8_000
 const BOARD_CACHE_MAX = 200
 const TOP_TTL_MS = 30_000
@@ -51,15 +61,42 @@ export class XpService {
     return gained
   }
 
-  /** Laporan dari app (baca chapter, tambah pustaka, buka harian). Jenis & ref divalidasi. */
+  /** Beri Coins (sekali per user+kind+ref). Mengembalikan Coins yang didapat; gagal = 0 (Coins tidak boleh menggagalkan XP/streak). */
+  async awardCoins(userId: number, amount: number, kind: 'daily' | 'readday' | 'streak', ref: string, note: string): Promise<number> {
+    if (amount <= 0) return 0
+    try {
+      const { rows } = await this.pool.query(COIN_SQL, [userId, amount, kind, ref, note, MAX_COINS])
+      return rows.length ? Number(rows[0].gained ?? 0) || 0 : 0
+    } catch {
+      return 0
+    }
+  }
+
+  /** Laporan dari app (baca chapter, tambah pustaka, buka harian). Jenis & ref divalidasi. Mengembalikan XP yang didapat. */
   async report(userId: number, type: unknown, ref: unknown): Promise<number> {
+    return (await this.reportFull(userId, type, ref)).gained
+  }
+
+  /** Seperti [report], plus `coins` = Coins yang didapat dari laporan ini (buka harian, hari baca pertama, bonus streak). */
+  async reportFull(userId: number, type: unknown, ref: unknown): Promise<{ gained: number; coins: number }> {
     if (!CLIENT_KINDS.includes(type as never)) throw new ValidationError('Jenis aktivitas tidak valid')
     const kind = type as (typeof CLIENT_KINDS)[number]
-    if (kind === 'daily') return this.award(userId, 'daily', wibDay())
+    if (kind === 'daily') {
+      const day = wibDay()
+      const gained = await this.award(userId, 'daily', day)
+      const coins = await this.awardCoins(userId, COIN_REWARDS.daily, 'daily', day, 'Bonus buka app harian')
+      return { gained, coins }
+    }
     if (typeof ref !== 'string' || !REF_RE.test(ref) || !PROVIDER_KEYS.includes(ref.split(':')[0] as ProviderKey)) throw new ValidationError('Referensi tidak valid')
-    // streak naik walau XP-nya 0 (chapter lama / kuota habis); membaca tidak memberi Coins
-    if (kind === 'read') await this.markReadDay(userId)
-    return this.award(userId, kind, ref)
+    let coins = 0
+    // streak naik walau XP-nya 0 (chapter lama / kuota habis)
+    if (kind === 'read' && (await this.markReadDay(userId))) {
+      const day = wibDay()
+      coins += await this.awardCoins(userId, COIN_REWARDS.readday, 'readday', day, 'Membaca hari ini')
+      const bonus = streakBonus((await this.streak(userId)).current)
+      if (bonus) coins += await this.awardCoins(userId, bonus, 'streak', day, 'Bonus streak membaca')
+    }
+    return { gained: await this.award(userId, kind, ref), coins }
   }
 
   /** Catat bahwa pengguna membaca hari ini (WIB); aman dipanggil berulang. */

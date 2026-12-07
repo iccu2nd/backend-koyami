@@ -140,3 +140,10 @@ test('admin: atur saldo / tambah-kurangi, tidak boleh minus', async () => {
   await assert.rejects(svc.adminAdjust(1, {}), /salah satu/)
   assert.deepEqual(db.state.ledger.map(l => [l.delta, l.balance, l.kind]), [[50, 150, 'admin'], [-130, 20, 'admin']])
 })
+
+test('bonus streak: kelipatan 7 dan kelipatan 30', async () => {
+  const { streakBonus, COIN_REWARDS } = await import('../src/core/coins.js')
+  assert.deepEqual([1, 2, 3, 4, 7, 14, 30, 60].map(streakBonus), [0, 0, 0, 0, 25, 25, 100, 100])
+  assert.equal(streakBonus(0), 0)
+  assert.ok(COIN_REWARDS.daily > 0 && COIN_REWARDS.season[1] > COIN_REWARDS.season[2])
+})
