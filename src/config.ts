@@ -61,8 +61,8 @@ export const config = {
   /** Daftar (latest/search): setelah provider PERTAMA menjawab dengan data, provider lain yang lambat hanya ditunggu sebatas ini (ms). 0 = tunggu semua. */
   listGraceMs: 900,
   /** Search: pengguna menunggu hasil lengkap, jadi provider lambat (Kiryuu/Lumos butuh beberapa request) diberi waktu lebih lama. */
-  searchGraceMs: 3000,
-  searchTimeoutMs: 9000,
+  searchGraceMs: 1200,
+  searchTimeoutMs: 6000,
   /** Saat satu chapter dibuka, chapter berikutnya diambil lebih dulu di background (baca lanjut = instan). */
   prefetchNextChapter: true,
   primaryTimeoutMs: 10000,
