@@ -8,8 +8,8 @@ export const xpRoutes: FastifyPluginAsync<{ auth: AuthService; xp: XpService }> 
     {
       schema: {
         tags: ['auth'],
-        summary: 'Laporkan aktivitas untuk XP (read = chapter, bookmark = seri, daily = buka app)',
-        description: 'Tiap chapter/seri hanya dihitung sekali dan ada batas harian per jenis. Komentar & like dihitung server sendiri. Respons memuat `streak` membaca terbaru; `read` menaikkan streak hari ini walau XP-nya 0. `coins` = Coins yang didapat dari laporan ini (buka harian, hari baca pertama, bonus streak; 0 bila tidak ada). `user` = data akun terbaru.',
+        summary: 'Laporkan aktivitas untuk XP/Coins (read = mulai baca chapter, readdone = chapter selesai dibaca, bookmark = seri, daily = buka app)',
+        description: 'Tiap chapter/seri hanya dihitung sekali dan ada batas harian per jenis. Komentar & like dihitung server sendiri. Respons memuat `streak` membaca terbaru; `read` menaikkan streak hari ini walau XP-nya 0. `readdone` hanya memberi Coins chapter (acak 3–5, sekali per chapter, tanpa batas harian) dan baru dihitung bila `read` untuk chapter yang sama sudah dilaporkan beberapa detik sebelumnya; app hanya mengirimnya bila chapter digulir manual dan halamannya benar-benar dilihat. `coins` = Coins yang didapat dari laporan ini (buka harian, hari baca pertama, bonus streak, chapter selesai; 0 bila tidak ada). `user` = data akun terbaru.',
         body: { type: 'object', required: ['type'], properties: { type: { type: 'string', maxLength: 20 }, ref: { type: ['string', 'null'], maxLength: 330 } } }
       },
       config: { rateLimit: { max: 60, timeWindow: '1 minute' } }

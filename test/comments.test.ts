@@ -243,6 +243,30 @@ test('XpService: ledger (sekali per ref + batas harian) dan validasi laporan dar
   await assert.rejects(svc.report(7, 'bookmark', undefined), /Referensi/)
 })
 
+test('Coins chapter: acak 3–5 per chapter selesai dibaca, tanpa batas harian, hanya lewat readdone', async () => {
+  const { chapterCoins, CHAPTER_COIN_MIN_SECS, COIN_REWARDS } = await import('../src/core/coins.js')
+  assert.deepEqual([0, 0.34, 0.67, 0.999].map(r => chapterCoins(() => r)), [3, 4, 5, 5])
+  assert.ok(!('chapterPerDay' in COIN_REWARDS), 'tidak ada batas chapter per hari')
+  const calls: { sql: string; p: any[] }[] = []
+  const svc = new XpService({ query: async (sql: string, p: any[]) => (calls.push({ sql, p }), { rows: [{ gained: 4 }] }) } as any)
+  const r = await svc.reportFull(7, 'readdone', 'lumos:bab-1')
+  assert.deepEqual([r.gained, r.coins], [0, 4])
+  assert.equal(calls.length, 1, 'readdone hanya menyentuh Coins chapter (tanpa XP / hari baca / streak)')
+  const { sql, p } = calls[0]
+  assert.ok(!/count\(\*\)/.test(sql), 'query tidak menghitung jumlah chapter hari ini')
+  assert.equal(p[0], 7)
+  assert.equal(p[2], 'lumos:bab-1')
+  assert.ok(p[1] >= 3 && p[1] <= 5)
+  assert.equal(p[4], CHAPTER_COIN_MIN_SECS)
+  assert.equal(p[5], Math.ceil(p[1] * 1.5), 'Premium = x1,5 dari lemparan yang sama')
+  // `read` (mulai membaca) tidak lagi memberi Coins chapter
+  const before = calls.length
+  await svc.reportFull(7, 'read', 'lumos:bab-2')
+  assert.ok(calls.slice(before).every(c => !/'chapter'/.test(c.sql)))
+  await assert.rejects(svc.reportFull(7, 'readdone', undefined), /Referensi/)
+  await assert.rejects(svc.reportFull(7, 'readdone', 'tanpa titik dua'), /Referensi/)
+})
+
 test('jendela season: 60 hari sejak 1 Des 2026 00.00 WIB, lalu season berikutnya', () => {
   // 10 Des 2026 10.00 WIB -> season 1 (mulai 1 Des 00.00 WIB = 30 Nov 17:00 UTC)
   const w = seasonWindow(Date.parse('2026-12-10T03:00:00Z'))

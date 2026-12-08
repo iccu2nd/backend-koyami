@@ -13,8 +13,11 @@ export const XP_RULES = {
   liked: { xp: 1, perDay: 20 }
 } as const
 export type XpKind = keyof typeof XP_RULES
-/** Jenis yang boleh dilaporkan app lewat POST /xp/event (komentar & like dihitung server sendiri). */
-export const CLIENT_KINDS = ['read', 'bookmark', 'daily'] as const
+/**
+ * Jenis yang boleh dilaporkan app lewat POST /xp/event (komentar & like dihitung server sendiri).
+ * `readdone` = app menyatakan chapter benar-benar selesai dibaca (digulir manual, halaman tidak dilompati); hanya memberi Coins chapter, bukan XP.
+ */
+export const CLIENT_KINDS = ['read', 'readdone', 'bookmark', 'daily'] as const
 
 export const MAX_LEVEL = 10000
 

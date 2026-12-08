@@ -4,10 +4,9 @@
 export const PREMIUM_XP_MULT = 1.5
 export const premiumXp = (base: number): number => Math.ceil(base * PREMIUM_XP_MULT)
 
-/** Bonus Coins Premium: hadiah buka app & hari baca x1,5 (dibulatkan ke atas), batas chapter ber-Coins per hari naik jadi 15. */
+/** Bonus Coins Premium: hadiah buka app, hari baca & chapter selesai dibaca x1,5 (dibulatkan ke atas). */
 export const PREMIUM_COIN_MULT = 1.5
 export const premiumCoins = (base: number): number => Math.ceil(base * PREMIUM_COIN_MULT)
-export const PREMIUM_CHAPTER_PER_DAY = 15
 
 /** Diskon Shop untuk Premium aktif: frame, tema & kartu (paket Premium sendiri tidak didiskon). */
 export const PREMIUM_SHOP_DISCOUNT = 0.2

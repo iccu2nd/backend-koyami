@@ -1,8 +1,8 @@
 import type { Pool } from 'pg'
 import { ValidationError } from '../core/errors.js'
-import { isPremiumSql, premiumCoins, premiumXp, PREMIUM_CHAPTER_PER_DAY, visibleFrame } from '../core/premium.js'
+import { isPremiumSql, premiumCoins, premiumXp, visibleFrame } from '../core/premium.js'
 import { PROVIDER_KEYS, type ProviderKey } from '../core/types.js'
-import { COIN_REWARDS, MAX_COINS, streakBonus } from '../core/coins.js'
+import { CHAPTER_COIN_MIN_SECS, COIN_REWARDS, MAX_COINS, chapterCoins, streakBonus } from '../core/coins.js'
 import { CLIENT_KINDS, XP_RULES, levelFor, streakOf, seasonWindow, type Streak, type XpKind } from '../core/xp.js'
 
 const REF_RE = /^[a-z0-9_-]{2,20}:[^\s]{1,300}$/i
@@ -19,15 +19,17 @@ const COIN_SQL = `WITH u AS (SELECT id, coins FROM users WHERE id = $1::int FOR 
  )
  UPDATE users SET coins = coins + (SELECT delta FROM ins) WHERE id = $1::int AND EXISTS (SELECT 1 FROM ins) RETURNING (SELECT delta FROM ins) AS gained`
 
-/** Coins per chapter: sekali per (akun, chapter) dan dibatasi jumlah chapter per hari WIB. Premium: hadiah lebih besar & batas harian lebih tinggi. */
+/**
+ * Coins per chapter selesai dibaca: sekali per (akun, chapter), TANPA batas harian. Syarat: app sudah melapor mulai membaca chapter itu (`read` di xp_events)
+ * minimal $5 detik yang lalu, jadi lapor "selesai" langsung tanpa membaca tidak dihitung. Premium: hadiah lebih besar ($6).
+ */
 const CHAPTER_COIN_SQL = `WITH u AS (SELECT id, coins, ${isPremiumSql()} AS prem FROM users WHERE id = $1::int FOR UPDATE),
- a AS (SELECT u.id, u.coins, CASE WHEN u.prem THEN $6::bigint ELSE $2::bigint END AS amt, CASE WHEN u.prem THEN $7::int ELSE $5::int END AS cap FROM u),
+ a AS (SELECT u.id, u.coins, CASE WHEN u.prem THEN $6::bigint ELSE $2::bigint END AS amt FROM u),
  ins AS (
    INSERT INTO coin_transactions (user_id, delta, balance, kind, ref, note)
    SELECT a.id, a.amt, a.coins + a.amt, 'chapter', $3::text, 'Membaca chapter' FROM a
    WHERE a.coins + a.amt <= $4::bigint
-     AND (SELECT count(*) FROM coin_transactions WHERE user_id = $1::int AND kind = 'chapter'
-            AND (created_at AT TIME ZONE 'Asia/Jakarta')::date = (now() AT TIME ZONE 'Asia/Jakarta')::date) < a.cap
+     AND EXISTS (SELECT 1 FROM xp_events WHERE user_id = $1::int AND kind = 'read' AND ref = $3::text AND created_at <= now() - ($5::int * interval '1 second'))
    ON CONFLICT DO NOTHING RETURNING delta
  )
  UPDATE users SET coins = coins + (SELECT delta FROM ins) WHERE id = $1::int AND EXISTS (SELECT 1 FROM ins) RETURNING (SELECT delta FROM ins) AS gained`
@@ -95,10 +97,11 @@ export class XpService {
     }
   }
 
-  /** Coins untuk satu chapter yang dibaca (sekali per chapter, maks. COIN_REWARDS.chapterPerDay per hari). Gagal = 0. */
+  /** Coins untuk satu chapter yang selesai dibaca (acak 3–5, sekali per chapter, tanpa batas harian; Premium x1,5). Gagal / belum memenuhi syarat = 0. */
   private async awardChapterCoins(userId: number, ref: string): Promise<number> {
     try {
-      const { rows } = await this.pool.query(CHAPTER_COIN_SQL, [userId, COIN_REWARDS.chapter, ref, MAX_COINS, COIN_REWARDS.chapterPerDay, premiumCoins(COIN_REWARDS.chapter), PREMIUM_CHAPTER_PER_DAY])
+      const base = chapterCoins()
+      const { rows } = await this.pool.query(CHAPTER_COIN_SQL, [userId, base, ref, MAX_COINS, CHAPTER_COIN_MIN_SECS, premiumCoins(base)])
       return rows.length ? Number(rows[0].gained ?? 0) || 0 : 0
     } catch {
       return 0
@@ -110,7 +113,7 @@ export class XpService {
     return (await this.reportFull(userId, type, ref)).gained
   }
 
-  /** Seperti [report], plus `coins` = Coins yang didapat dari laporan ini (buka harian, hari baca pertama, bonus streak). */
+  /** Seperti [report], plus `coins` = Coins yang didapat dari laporan ini (buka harian, hari baca pertama, bonus streak, chapter selesai dibaca). */
   async reportFull(userId: number, type: unknown, ref: unknown): Promise<{ gained: number; coins: number }> {
     if (!CLIENT_KINDS.includes(type as never)) throw new ValidationError('Jenis aktivitas tidak valid')
     const kind = type as (typeof CLIENT_KINDS)[number]
@@ -121,6 +124,8 @@ export class XpService {
       return { gained, coins }
     }
     if (typeof ref !== 'string' || !REF_RE.test(ref) || !PROVIDER_KEYS.includes(ref.split(':')[0] as ProviderKey)) throw new ValidationError('Referensi tidak valid')
+    // App menyatakan chapter selesai dibaca: hanya Coins chapter (XP & streak sudah dihitung lewat `read`).
+    if (kind === 'readdone') return { gained: 0, coins: await this.awardChapterCoins(userId, ref) }
     let coins = 0
     // streak naik walau XP-nya 0 (chapter lama / kuota habis)
     if (kind === 'read' && (await this.markReadDay(userId))) {
@@ -129,7 +134,6 @@ export class XpService {
       const bonus = streakBonus((await this.streak(userId)).current)
       if (bonus) coins += await this.awardCoins(userId, bonus, 'streak', day, 'Bonus streak membaca')
     }
-    if (kind === 'read') coins += await this.awardChapterCoins(userId, ref)
     return { gained: await this.award(userId, kind, ref), coins }
   }
 
