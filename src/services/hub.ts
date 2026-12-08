@@ -9,7 +9,6 @@ export type HubEvent =
   | { t: 'chat' }
   | { t: 'presence'; from: number; online: boolean }
   | { t: 'online'; n: number }
-  | { t: 'game'; e: string; [k: string]: unknown }
 
 export class Hub {
   private readonly users = new Map<number, Set<WebSocket>>()

@@ -40,7 +40,6 @@ import { AnnouncementRepo } from './services/announcements.js'
 import { PopupRepo } from './services/popups.js'
 import { AuthService } from './services/auth.js'
 import { ChatService } from './services/chat.js'
-import { GameService } from './services/games.js'
 import { GiveawayService } from './services/giveaways.js'
 import { CoinService } from './services/coins.js'
 import { ShopService } from './services/shop.js'
@@ -169,7 +168,6 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
   const hub = new Hub()
   const friends = new FriendService(pool, push, hub)
   hub.onPresence = (id, online) => void friends.presenceChanged(id, online)
-  const games = new GameService(pool, hub)
   const xp = new XpService(pool, cfg.auth.ownerEmails)
   const comments = new CommentService(pool, xp, cfg.auth.ownerEmails, push)
   const stickers = new StickerService(pool)
@@ -230,7 +228,7 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
       await v1.register(xpRoutes, { auth, xp })
       await v1.register(coinRoutes, { auth, coins })
       await v1.register(friendRoutes, { auth, friends })
-      if (!cfg.serverless) await v1.register(wsRoutes, { auth, hub, friends, games })
+      if (!cfg.serverless) await v1.register(wsRoutes, { auth, hub, friends })
       await v1.register(shopRoutes, { auth, shop })
       await v1.register(championRoutes, { champions, cronSecret: cfg.storage.cronSecret })
       await v1.register(premiumRoutes, { auth, premium })
@@ -252,7 +250,6 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
     views.start()
     storage.start()
     champions.start()
-    games.start()
     if (cfg.warmer.enabled) warmer.start()
   })
   app.addHook('onClose', async () => {
@@ -260,7 +257,6 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
     warmer.stop()
     storage.stop()
     champions.stop()
-    games.stop()
     await views.stop()
     await pool.end().catch(() => {})
     redis.disconnect()
