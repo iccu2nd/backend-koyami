@@ -21,6 +21,8 @@ export interface Friend {
   id: number; username: string; displayName: string; avatarV: number; unread?: number
   /** Pesan terakhir di chat pribadi (lastAt = 0 bila belum ada pesan); lastMine = dikirim oleh pemilik daftar ini. */
   lastId?: number; lastBody?: string; lastSticker?: string | null; lastMine?: boolean; lastRead?: boolean; lastAt?: number
+  /** Online = punya koneksi WebSocket terbuka; lastSeen (epoch ms) = sekarang bila online, selain itu terakhir terlihat (0 = belum pernah tercatat). */
+  online?: boolean; lastSeen?: number
 }
 export interface DirectReplyRef { id: number; mine: boolean; body: string; sticker: string | null }
 export interface DirectMessage { id: number; mine: boolean; body: string; at: number; read: boolean; sticker: string | null; replyTo: DirectReplyRef | null }
@@ -99,6 +101,17 @@ export class FriendService {
     )
   }
 
+  /** Pengguna masuk/keluar online: catat waktu terakhir terlihat (saat offline) dan beri tahu teman-temannya lewat WebSocket. */
+  async presenceChanged(userId: number, online: boolean): Promise<void> {
+    try {
+      if (!online) await this.pool.query('UPDATE users SET last_seen_at = now() WHERE id = $1', [userId])
+      const { rows } = await this.pool.query('SELECT CASE WHEN user_a = $1 THEN user_b ELSE user_a END AS friend FROM friendships WHERE accepted AND (user_a = $1 OR user_b = $1) LIMIT 500', [userId])
+      for (const r of rows) this.hub?.emit(Number(r.friend), { t: 'presence', from: userId, online })
+    } catch {
+      /* status online hanya pelengkap: gagal tidak boleh mengganggu koneksi */
+    }
+  }
+
   async remove(me: number, other: number): Promise<FriendState> {
     await this.pool.query('DELETE FROM friendships WHERE user_a = $1 AND user_b = $2', pair(me, other))
     return this.state(me, other)
@@ -108,7 +121,7 @@ export class FriendService {
     const { rows } = await this.pool.query(
       `SELECT u.id, u.username, u.display_name, CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS avatar_v, f.accepted, f.requester,
               (SELECT count(*)::int FROM direct_messages d WHERE d.receiver = $1 AND d.sender = u.id AND NOT d.read) AS unread,
-              lm.id AS last_id, lm.sender AS last_sender, lm.body AS last_body, lm.sticker_url AS last_sticker, lm.read AS last_read, lm.created_at AS last_at
+              lm.id AS last_id, lm.sender AS last_sender, lm.body AS last_body, lm.sticker_url AS last_sticker, lm.read AS last_read, lm.created_at AS last_at, u.last_seen_at
          FROM friendships f JOIN users u ON u.id = CASE WHEN f.user_a = $1 THEN f.user_b ELSE f.user_a END
          LEFT JOIN LATERAL (
            SELECT d.id, d.sender, d.body, d.sticker_url, d.read, d.created_at FROM direct_messages d
@@ -120,7 +133,12 @@ export class FriendService {
       [me]
     )
     return {
-      friends: rows.filter(r => r.accepted).map(r => toFriend(r, me)),
+      friends: rows.filter(r => r.accepted).map(r => {
+        const f = toFriend(r, me)
+        f.online = this.hub?.isOnline(f.id) ?? false
+        f.lastSeen = f.online ? Date.now() : r.last_seen_at ? new Date(r.last_seen_at as string).getTime() : 0
+        return f
+      }),
       incoming: rows.filter(r => !r.accepted && Number(r.requester) !== me).map(r => toFriend(r)),
       outgoing: rows.filter(r => !r.accepted && Number(r.requester) === me).map(r => toFriend(r))
     }

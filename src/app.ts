@@ -167,6 +167,7 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
   const shop = new ShopService(pool)
   const hub = new Hub()
   const friends = new FriendService(pool, push, hub)
+  hub.onPresence = (id, online) => void friends.presenceChanged(id, online)
   const xp = new XpService(pool, cfg.auth.ownerEmails)
   const comments = new CommentService(pool, xp, cfg.auth.ownerEmails, push)
   const stickers = new StickerService(pool)
