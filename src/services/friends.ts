@@ -160,7 +160,7 @@ export class FriendService {
     const last = rows.reduce((m, r) => Math.max(m, Number(r.id)), 0)
     if (last) {
       const up = await this.pool.query('UPDATE direct_messages SET read = true WHERE receiver = $1 AND sender = $2 AND NOT read AND id <= $3', [me, other, last])
-      if (up.rowCount) this.hub?.emit(other, { t: 'read', from: me })
+      if (up.rowCount) this.hub?.emit(other, { t: 'read', from: me, upTo: last })
     }
     const list = rows.map((r: Record<string, unknown>): DirectMessage => ({
       id: Number(r.id), mine: Number(r.sender) === me, body: String(r.body), at: new Date(r.created_at as string).getTime(), read: r.read === true, sticker: r.sticker_url ? String(r.sticker_url) : null,
@@ -193,10 +193,14 @@ export class FriendService {
       'INSERT INTO direct_messages (sender, receiver, body, sticker_url, reply_to, reply_sender, reply_body, reply_sticker) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id, created_at',
       [me, other, text, sticker, reply?.id ?? null, reply?.sender ?? null, reply?.body ?? null, reply?.sticker ?? null]
     )
-    this.hub?.emit(other, { t: 'dm', from: me, id: Number(rows[0].id) })
+    const at = new Date(rows[0].created_at as string).getTime()
+    this.hub?.emit(other, {
+      t: 'dm', from: me, id: Number(rows[0].id),
+      msg: { id: Number(rows[0].id), mine: false, body: text, at, read: false, sticker, replyTo: reply ? { id: reply.id, mine: reply.sender === other, body: reply.body, sticker: reply.sticker } : null }
+    })
     this.notifyMessage(me, other, directPreview(text, sticker), Number(rows[0].id))
     return {
-      id: Number(rows[0].id), mine: true, body: text, at: new Date(rows[0].created_at as string).getTime(), read: false, sticker,
+      id: Number(rows[0].id), mine: true, body: text, at, read: false, sticker,
       replyTo: reply ? { id: reply.id, mine: reply.sender === me, body: reply.body, sticker: reply.sticker } : null
     }
   }

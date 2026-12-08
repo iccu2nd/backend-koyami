@@ -4,6 +4,16 @@
 export const PREMIUM_XP_MULT = 1.5
 export const premiumXp = (base: number): number => Math.ceil(base * PREMIUM_XP_MULT)
 
+/** Bonus Coins Premium: hadiah buka app & hari baca x1,5 (dibulatkan ke atas), batas chapter ber-Coins per hari naik jadi 15. */
+export const PREMIUM_COIN_MULT = 1.5
+export const premiumCoins = (base: number): number => Math.ceil(base * PREMIUM_COIN_MULT)
+export const PREMIUM_CHAPTER_PER_DAY = 15
+
+/** Diskon Shop untuk Premium aktif: frame, tema & kartu (paket Premium sendiri tidak didiskon). */
+export const PREMIUM_SHOP_DISCOUNT = 0.2
+export const premiumPrice = (price: number): number => Math.max(1, Math.round(price * (1 - PREMIUM_SHOP_DISCOUNT)))
+export const discountable = (kind: string): boolean => kind === 'frame' || kind === 'theme' || kind === 'card'
+
 /** Id tema profil & frame avatar yang valid (tampilannya digambar di app). */
 export const THEMES = ['ocean', 'sakura', 'aurora', 'sunset', 'gold', 'violet'] as const
 /** Frame bergambar + animasi (dijual di Shop): sakura, momiji, kitsune. Sisanya (gold, neon, flame, ice, emerald) frame lama yang tetap valid untuk pengguna yang sudah memakainya. */

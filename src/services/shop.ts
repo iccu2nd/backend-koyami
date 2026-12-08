@@ -1,6 +1,6 @@
 import type { Pool } from 'pg'
 import { AppError, ConflictError, NotFoundError, ValidationError } from '../core/errors.js'
-import { CARDS, FRAMES, THEMES } from '../core/premium.js'
+import { CARDS, discountable, FRAMES, isPremiumSql, premiumPrice, THEMES } from '../core/premium.js'
 import { inTx, postCoins } from './coins.js'
 
 export const ITEM_KINDS = ['premium', 'frame', 'theme', 'card'] as const
@@ -13,8 +13,10 @@ export interface ShopItem {
   kind: ItemKind
   name: string
   description: string
-  /** harga dalam Coins */
+  /** harga dalam Coins yang harus dibayar (sudah didiskon bila Premium aktif) */
   price: number
+  /** harga normal; hanya ada bila `price` didiskon */
+  listPrice?: number
   /** premium: { days }, frame/theme: { id } */
   payload: Record<string, unknown>
   /** frame/theme yang sudah dimiliki (premium selalu false: boleh dibeli berulang) */
@@ -68,6 +70,9 @@ export function checkPayload(kind: string, payload: unknown): Record<string, unk
   throw new ValidationError(`kind harus salah satu dari ${ITEM_KINDS.join(', ')}`)
 }
 
+/** Premium aktif: frame, tema & kartu lebih murah. `listPrice` = harga normal. */
+const withDiscount = (it: ShopItem, prem: boolean): ShopItem => (prem && discountable(it.kind) ? { ...it, price: premiumPrice(it.price), listPrice: it.price } : it)
+
 const toItem = (r: Record<string, unknown>, owned: string[]): ShopItem => {
   const payload = (r.payload ?? {}) as Record<string, unknown>
   const key = ownedKey(String(r.kind), payload)
@@ -89,10 +94,10 @@ export class ShopService {
   async list(userId: number | null): Promise<{ coins: number | null; items: ShopItem[] }> {
     const [items, me] = await Promise.all([
       this.pool.query('SELECT id, kind, name, description, price, payload FROM shop_items WHERE active ORDER BY sort, id'),
-      userId ? this.pool.query('SELECT coins, owned_styles FROM users WHERE id = $1', [userId]) : Promise.resolve({ rows: [] as Record<string, unknown>[] })
+      userId ? this.pool.query(`SELECT coins, owned_styles, ${isPremiumSql()} AS prem FROM users WHERE id = $1`, [userId]) : Promise.resolve({ rows: [] as Record<string, unknown>[] })
     ])
     const owned = (me.rows[0]?.owned_styles as string[] | undefined) ?? []
-    return { coins: me.rows[0] ? Number(me.rows[0].coins) : null, items: items.rows.map(r => toItem(r, owned)) }
+    return { coins: me.rows[0] ? Number(me.rows[0].coins) : null, items: items.rows.map(r => withDiscount(toItem(r, owned), me.rows[0]?.prem === true)) }
   }
 
   /**
@@ -105,13 +110,13 @@ export class ShopService {
     const reqId = typeof requestId === 'string' ? requestId : null
 
     return inTx(this.pool, async c => {
-      const u = await c.query('SELECT coins, premium, owned_styles FROM users WHERE id = $1 FOR UPDATE', [userId])
+      const u = await c.query(`SELECT coins, premium, owned_styles, ${isPremiumSql()} AS prem FROM users WHERE id = $1 FOR UPDATE`, [userId])
       if (!u.rows[0]) throw new NotFoundError('Akun tidak ditemukan')
       const owned = (u.rows[0].owned_styles as string[] | null) ?? []
       const it = await c.query('SELECT id, kind, name, description, price, payload FROM shop_items WHERE id = $1 AND active', [itemId])
       if (!it.rows[0]) throw new NotFoundError('Item tidak tersedia')
       const row = it.rows[0] as Record<string, unknown>
-      const item = toItem(row, owned)
+      const item = withDiscount(toItem(row, owned), u.rows[0].prem === true)
 
       if (reqId) {
         const dup = await c.query(`SELECT balance FROM coin_transactions WHERE user_id = $1 AND kind = 'purchase' AND ref = $2`, [userId, reqId])
