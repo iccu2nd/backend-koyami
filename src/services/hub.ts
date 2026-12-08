@@ -14,6 +14,8 @@ export class Hub {
   private readonly users = new Map<number, Set<WebSocket>>()
   private readonly all = new Set<WebSocket>()
   private guests = 0
+  /** Masa tenggang offline: koneksi putus-nyambung singkat (pindah app, sinyal goyang) tidak dianggap offline & tidak menyiarkan apa pun. */
+  private readonly pendingOff = new Map<number, NodeJS.Timeout>()
   private lastAnnounced = -1
   private announceTimer?: NodeJS.Timeout
   /** Dipanggil saat pengguna jadi online (koneksi pertama) atau offline (koneksi terakhir putus). */
@@ -21,7 +23,7 @@ export class Hub {
 
   /** Pengguna dianggap online selama punya minimal satu koneksi WebSocket terbuka. */
   isOnline(userId: number): boolean {
-    return (this.users.get(userId)?.size ?? 0) > 0
+    return this.users.has(userId) // termasuk selama masa tenggang offline
   }
 
   /** Jumlah pengguna online: akun unik + tamu yang tersambung. */
@@ -52,7 +54,12 @@ export class Hub {
     let set: Set<WebSocket> | undefined
     if (userId != null) {
       set = this.users.get(userId)
-      const first = !set?.size
+      const grace = this.pendingOff.get(userId)
+      if (grace) {
+        clearTimeout(grace)
+        this.pendingOff.delete(userId)
+      }
+      const first = !set?.size && !grace
       if (!set) this.users.set(userId, (set = new Set()))
       set.add(ws)
       if (first) this.onPresence?.(userId, true)
@@ -64,8 +71,15 @@ export class Hub {
       if (userId == null || !set) return
       set.delete(ws)
       if (!set.size) {
-        this.users.delete(userId)
-        this.onPresence?.(userId, false)
+        const t = setTimeout(() => {
+          this.pendingOff.delete(userId)
+          if (set.size) return
+          this.users.delete(userId)
+          this.onPresence?.(userId, false)
+          this.scheduleAnnounce()
+        }, 10_000)
+        t.unref()
+        this.pendingOff.set(userId, t)
       }
     })
   }

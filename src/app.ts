@@ -228,7 +228,7 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
       await v1.register(xpRoutes, { auth, xp })
       await v1.register(coinRoutes, { auth, coins })
       await v1.register(friendRoutes, { auth, friends })
-      if (!cfg.serverless) await v1.register(wsRoutes, { auth, hub })
+      if (!cfg.serverless) await v1.register(wsRoutes, { auth, hub, friends })
       await v1.register(shopRoutes, { auth, shop })
       await v1.register(championRoutes, { champions, cronSecret: cfg.storage.cronSecret })
       await v1.register(premiumRoutes, { auth, premium })

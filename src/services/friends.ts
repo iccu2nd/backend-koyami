@@ -23,6 +23,8 @@ export interface Friend {
   lastId?: number; lastBody?: string; lastSticker?: string | null; lastMine?: boolean; lastRead?: boolean; lastAt?: number
   /** Online = punya koneksi WebSocket terbuka; lastSeen (epoch ms) = sekarang bila online, selain itu terakhir terlihat (0 = belum pernah tercatat). */
   online?: boolean; lastSeen?: number
+  /** true bila status online/terakhir dilihat tidak tersedia: temanmu menyembunyikannya, atau kamu sendiri menyembunyikan milikmu (timbal balik). */
+  seenHidden?: boolean
 }
 export interface DirectReplyRef { id: number; mine: boolean; body: string; sticker: string | null }
 export interface DirectMessage { id: number; mine: boolean; body: string; at: number; read: boolean; sticker: string | null; replyTo: DirectReplyRef | null }
@@ -101,6 +103,20 @@ export class FriendService {
     )
   }
 
+  /**
+   * Penerima sudah melihat pesan [other] sampai id [upTo] (dikirim lewat WebSocket begitu pesan tampil di layar, tanpa request HTTP).
+   * Hanya pesan yang ditujukan ke [me] yang berubah; pengirim diberi tahu seketika dengan id terbesar yang benar-benar ditandai.
+   */
+  async markRead(me: number, other: number, upTo: number): Promise<void> {
+    if (!Number.isSafeInteger(upTo) || upTo <= 0 || !Number.isSafeInteger(other) || other <= 0) return
+    try {
+      const { rows } = await this.pool.query('UPDATE direct_messages SET read = true WHERE receiver = $1 AND sender = $2 AND NOT read AND id <= $3 RETURNING id', [me, other, upTo])
+      if (rows.length) this.hub?.emit(other, { t: 'read', from: me, upTo: rows.reduce((m, r) => Math.max(m, Number(r.id)), 0) })
+    } catch {
+      /* pelengkap: pembaruan lewat HTTP (muat pesan) tetap menandai dibaca */
+    }
+  }
+
   /** Pengguna masuk/keluar online: catat waktu terakhir terlihat (saat offline) dan beri tahu teman-temannya lewat WebSocket. */
   async presenceChanged(userId: number, online: boolean): Promise<void> {
     try {
@@ -121,7 +137,8 @@ export class FriendService {
     const { rows } = await this.pool.query(
       `SELECT u.id, u.username, u.display_name, CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS avatar_v, f.accepted, f.requester,
               (SELECT count(*)::int FROM direct_messages d WHERE d.receiver = $1 AND d.sender = u.id AND NOT d.read) AS unread,
-              lm.id AS last_id, lm.sender AS last_sender, lm.body AS last_body, lm.sticker_url AS last_sticker, lm.read AS last_read, lm.created_at AS last_at, u.last_seen_at
+              lm.id AS last_id, lm.sender AS last_sender, lm.body AS last_body, lm.sticker_url AS last_sticker, lm.read AS last_read, lm.created_at AS last_at, u.last_seen_at, u.last_seen_hidden AS seen_hidden,
+              (SELECT me.last_seen_hidden FROM users me WHERE me.id = $1) AS me_hidden
          FROM friendships f JOIN users u ON u.id = CASE WHEN f.user_a = $1 THEN f.user_b ELSE f.user_a END
          LEFT JOIN LATERAL (
            SELECT d.id, d.sender, d.body, d.sticker_url, d.read, d.created_at FROM direct_messages d
@@ -135,8 +152,9 @@ export class FriendService {
     return {
       friends: rows.filter(r => r.accepted).map(r => {
         const f = toFriend(r, me)
-        f.online = this.hub?.isOnline(f.id) ?? false
-        f.lastSeen = f.online ? Date.now() : r.last_seen_at ? new Date(r.last_seen_at as string).getTime() : 0
+        f.seenHidden = r.seen_hidden === true || r.me_hidden === true
+        f.online = !f.seenHidden && (this.hub?.isOnline(f.id) ?? false)
+        f.lastSeen = f.seenHidden ? 0 : f.online ? Date.now() : r.last_seen_at ? new Date(r.last_seen_at as string).getTime() : 0
         return f
       }),
       incoming: rows.filter(r => !r.accepted && Number(r.requester) !== me).map(r => toFriend(r)),
