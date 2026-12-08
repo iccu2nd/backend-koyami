@@ -4,7 +4,7 @@
 export const MAX_COINS = 1_000_000_000_000
 
 /** Jenis catatan di buku besar. */
-export const COIN_KINDS = ['daily', 'readday', 'chapter', 'streak', 'season', 'purchase', 'admin', 'refund', 'give', 'giveclaim', 'giverefund'] as const
+export const COIN_KINDS = ['daily', 'readday', 'chapter', 'streak', 'season', 'purchase', 'admin', 'refund', 'give', 'giveclaim', 'giverefund', 'bet', 'betwin', 'betrefund'] as const
 export type CoinKind = (typeof COIN_KINDS)[number]
 
 /** Hadiah Coins per aktivitas. Ubah angka di sini untuk menyetel ekonomi (tiap hadiah tetap hanya sekali per hari WIB / per season). */
