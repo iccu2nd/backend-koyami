@@ -15,9 +15,9 @@ export const discountable = (kind: string): boolean => kind === 'frame' || kind 
 
 /** Id tema profil & frame avatar yang valid (tampilannya digambar di app). */
 export const THEMES = ['ocean', 'sakura', 'aurora', 'sunset', 'gold', 'violet'] as const
-/** Frame bergambar + animasi (dijual di Shop): sakura, momiji, kitsune. Sisanya (gold, neon, flame, ice, emerald) frame lama yang tetap valid untuk pengguna yang sudah memakainya. */
-export const FRAMES = ['sakura', 'momiji', 'kitsune', 'gold', 'neon', 'flame', 'ice', 'emerald'] as const
-export const CARDS = ['awan', 'sakura', 'kitsune'] as const
+/** Frame bergambar + animasi (dijual di Shop): sakura, momiji, kitsune, angel, coral. Sisanya (gold, neon, flame, ice, emerald) frame lama yang tetap valid untuk pengguna yang sudah memakainya. */
+export const FRAMES = ['sakura', 'momiji', 'kitsune', 'angel', 'coral', 'gold', 'neon', 'flame', 'ice', 'emerald'] as const
+export const CARDS = ['awan', 'sakura', 'kitsune', 'surga', 'laut'] as const
 /** Frame hadiah juara season (bukan Premium): champ1 = pernah Top 1, champ2 = pernah Top 2 atau lebih baik, champ3 = pernah Top 3 atau lebih baik. */
 export const CHAMP_FRAMES = ['champ1', 'champ2', 'champ3'] as const
 export const isChampFrame = (f: unknown): boolean => (CHAMP_FRAMES as readonly unknown[]).includes(f)
