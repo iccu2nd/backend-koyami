@@ -11,6 +11,7 @@ export const CHAT_KEEP = 200
 export const MAX_CHAT = 500
 /** Maks. pesan per akun dalam 10 detik (rate limit per IP saja tidak cukup bila IP berganti-ganti / banyak user satu IP). */
 const BURST = 5
+const LIST_TTL_MS = 5_000
 
 /** Panjang cuplikan pesan yang disimpan pada kutipan balasan. */
 const QUOTE_LEN = 120
@@ -72,6 +73,9 @@ export class ChatService {
 
   /** Beri tahu semua koneksi realtime bahwa isi chat berubah (app mengambil ulang daftar). */
   notify(): void {
+    this.listCache = undefined
+    this.listPending = undefined
+    this.listVer++
     this.hub?.broadcast({ t: 'chat' })
   }
 
@@ -101,8 +105,29 @@ export class ChatService {
     }
   }
 
-  /** `CHAT_KEEP` pesan terakhir, urut lama → baru. */
-  async list(): Promise<ChatItem[]> {
+  private listCache?: { at: number; data: ChatItem[] }
+  private listPending?: Promise<ChatItem[]>
+  private listVer = 0
+
+  /** `CHAT_KEEP` pesan terakhir, urut lama → baru. Satu salinan dipakai bersama semua pembaca selama 5 dtk atau sampai ada pesan masuk/terhapus. */
+  list(): Promise<ChatItem[]> {
+    const c = this.listCache
+    if (c && Date.now() - c.at < LIST_TTL_MS) return Promise.resolve(c.data)
+    if (this.listPending) return this.listPending
+    const ver = this.listVer
+    const p: Promise<ChatItem[]> = this.loadList()
+      .then(data => {
+        if (ver === this.listVer) this.listCache = { at: Date.now(), data }
+        return data
+      })
+      .finally(() => {
+        if (this.listPending === p) this.listPending = undefined
+      })
+    this.listPending = p
+    return p
+  }
+
+  private async loadList(): Promise<ChatItem[]> {
     const { rows } = await this.pool.query(`${SELECT} ORDER BY m.id DESC LIMIT $1`, [CHAT_KEEP])
     const gv = await this.giveaways(rows)
     return withTopRank(this.xp, rows.reverse().map(r => this.item(r, gv)))

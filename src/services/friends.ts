@@ -43,8 +43,41 @@ const toFriend = (r: Record<string, unknown>, me = 0): Friend => {
   return f
 }
 
+const LIST_TTL_MS = 3_000
+const LIST_CACHE_MAX = 2_000
+
 export class FriendService {
+  private readonly listCache = new Map<number, { at: number; rows: any[] }>()
+  private readonly listPending = new Map<number, Promise<any[]>>()
+
   constructor(private readonly pool: Pool, private readonly push?: FriendRequestNotifier, private readonly hub?: Hub) {}
+
+  private dirty(...ids: number[]) {
+    for (const id of ids) {
+      this.listCache.delete(id)
+      this.listPending.delete(id)
+    }
+  }
+
+  private cachedRows(me: number, load: () => Promise<any[]>): Promise<any[]> {
+    const hit = this.listCache.get(me)
+    if (hit && Date.now() - hit.at < LIST_TTL_MS) return Promise.resolve(hit.rows)
+    const live = this.listPending.get(me)
+    if (live) return live
+    const p: Promise<any[]> = load()
+      .then(rows => {
+        if (this.listPending.get(me) === p) {
+          this.listCache.set(me, { at: Date.now(), rows })
+          if (this.listCache.size > LIST_CACHE_MAX) this.listCache.delete(this.listCache.keys().next().value as number)
+        }
+        return rows
+      })
+      .finally(() => {
+        if (this.listPending.get(me) === p) this.listPending.delete(me)
+      })
+    this.listPending.set(me, p)
+    return p
+  }
 
   async state(me: number, other: number): Promise<FriendState> {
     const [rel, total] = await Promise.all([
@@ -65,6 +98,7 @@ export class FriendService {
     const ins = await this.pool.query('INSERT INTO friendships (user_a, user_b, requester) VALUES ($1, $2, $3) ON CONFLICT (user_a, user_b) DO NOTHING RETURNING 1', [a, b, me])
     if (ins.rows[0]) this.notifyRequest(me, other)
     else await this.pool.query('UPDATE friendships SET accepted = true WHERE user_a = $1 AND user_b = $2 AND requester <> $3 AND NOT accepted', [a, b, me])
+    this.dirty(me, other)
     return this.state(me, other)
   }
 
@@ -111,7 +145,10 @@ export class FriendService {
     if (!Number.isSafeInteger(upTo) || upTo <= 0 || !Number.isSafeInteger(other) || other <= 0) return
     try {
       const { rows } = await this.pool.query('UPDATE direct_messages SET read = true WHERE receiver = $1 AND sender = $2 AND NOT read AND id <= $3 RETURNING id', [me, other, upTo])
-      if (rows.length) this.hub?.emit(other, { t: 'read', from: me, upTo: rows.reduce((m, r) => Math.max(m, Number(r.id)), 0) })
+      if (rows.length) {
+        this.dirty(me, other)
+        this.hub?.emit(other, { t: 'read', from: me, upTo: rows.reduce((m, r) => Math.max(m, Number(r.id)), 0) })
+      }
     } catch {
       /* pelengkap: pembaruan lewat HTTP (muat pesan) tetap menandai dibaca */
     }
@@ -130,11 +167,12 @@ export class FriendService {
 
   async remove(me: number, other: number): Promise<FriendState> {
     await this.pool.query('DELETE FROM friendships WHERE user_a = $1 AND user_b = $2', pair(me, other))
+    this.dirty(me, other)
     return this.state(me, other)
   }
 
   async list(me: number): Promise<{ friends: Friend[]; incoming: Friend[]; outgoing: Friend[] }> {
-    const { rows } = await this.pool.query(
+    const rows = await this.cachedRows(me, () => this.pool.query(
       `SELECT u.id, u.username, u.display_name, CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS avatar_v, f.accepted, f.requester,
               (SELECT count(*)::int FROM direct_messages d WHERE d.receiver = $1 AND d.sender = u.id AND NOT d.read) AS unread,
               lm.id AS last_id, lm.sender AS last_sender, lm.body AS last_body, lm.sticker_url AS last_sticker, lm.read AS last_read, lm.created_at AS last_at, u.last_seen_at, u.last_seen_hidden AS seen_hidden,
@@ -148,7 +186,7 @@ export class FriendService {
         WHERE f.user_a = $1 OR f.user_b = $1
         ORDER BY f.created_at DESC LIMIT 500`,
       [me]
-    )
+    ).then((r: { rows: any[] }) => r.rows))
     return {
       friends: rows.filter(r => r.accepted).map(r => {
         const f = toFriend(r, me)
@@ -178,7 +216,10 @@ export class FriendService {
     const last = rows.reduce((m, r) => Math.max(m, Number(r.id)), 0)
     if (last) {
       const up = await this.pool.query('UPDATE direct_messages SET read = true WHERE receiver = $1 AND sender = $2 AND NOT read AND id <= $3', [me, other, last])
-      if (up.rowCount) this.hub?.emit(other, { t: 'read', from: me, upTo: last })
+      if (up.rowCount) {
+        this.dirty(me, other)
+        this.hub?.emit(other, { t: 'read', from: me, upTo: last })
+      }
     }
     const list = rows.map((r: Record<string, unknown>): DirectMessage => ({
       id: Number(r.id), mine: Number(r.sender) === me, body: String(r.body), at: new Date(r.created_at as string).getTime(), read: r.read === true, sticker: r.sticker_url ? String(r.sticker_url) : null,
@@ -212,6 +253,7 @@ export class FriendService {
       [me, other, text, sticker, reply?.id ?? null, reply?.sender ?? null, reply?.body ?? null, reply?.sticker ?? null]
     )
     const at = new Date(rows[0].created_at as string).getTime()
+    this.dirty(me, other)
     this.hub?.emit(other, {
       t: 'dm', from: me, id: Number(rows[0].id),
       msg: { id: Number(rows[0].id), mine: false, body: text, at, read: false, sticker, replyTo: reply ? { id: reply.id, mine: reply.sender === other, body: reply.body, sticker: reply.sticker } : null }
@@ -227,6 +269,7 @@ export class FriendService {
   async removeMessage(me: number, other: number, id: number): Promise<void> {
     const r = await this.pool.query('DELETE FROM direct_messages WHERE id = $1 AND sender = $2 AND receiver = $3', [id, me, other])
     if (!r.rowCount) throw new NotFoundError('Pesan tidak ditemukan')
+    this.dirty(me, other)
     this.hub?.emit(other, { t: 'del', from: me, id })
   }
 

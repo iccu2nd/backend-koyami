@@ -1,8 +1,9 @@
 import { createApp } from './app.js'
 import { config } from './config.js'
 
-const app = await createApp(config).catch(e => {
+const app = await createApp(config).catch(async e => {
   console.error('Gagal start:', e)
+  await new Promise(r => setTimeout(r, 60_000))
   process.exit(1)
 })
 

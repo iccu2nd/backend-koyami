@@ -361,7 +361,7 @@ export class PgStore implements Store {
     const n = q.params.length
     const { rows } = await this.pool.query<Row>(
       `SELECT x.* FROM (
-         SELECT DISTINCT ON (s.norm_title) s.*${q.select ?? ''}
+         SELECT DISTINCT ON (s.norm_title) s.id, s.provider, s.ref, s.title, s.norm_title, s.cover, s.url, s.type, s.status, s.rating, s.chapter_count, s.latest_chapter, s.last_seen_at${q.select ?? ''}
          FROM series s JOIN providers pr ON pr.key = s.provider ${q.join ?? ''}
          ${q.where ?? ''}
          ORDER BY s.norm_title, pr.priority, (s.title ~* '[\\[(（【]\\s*full\\s*ver') ASC, s.last_seen_at DESC

@@ -55,6 +55,7 @@ import { ViewCounter } from './services/views.js'
 import { Warmer } from './services/warmer.js'
 import { SeasonChampions } from './services/champions.js'
 import { XpService } from './services/xp.js'
+import { TelegramBot } from './services/telegram.js'
 
 /** Composition root: merangkai semua dependensi. */
 export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
@@ -244,6 +245,10 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
     { prefix: '/v1' }
   )
 
+  const tg = !cfg.serverless && cfg.telegram.token && cfg.telegram.adminIds.length
+    ? new TelegramBot({ token: cfg.telegram.token, adminIds: cfg.telegram.adminIds, backupDir: cfg.storage.backup.dir, ownerEmails: cfg.auth.ownerEmails }, { store, announcements, popups, storage, redis, log })
+    : undefined
+
   // ---- lifecycle ----
   app.addHook('onReady', async () => {
     if (cfg.serverless) return // tanpa timer latar di serverless
@@ -251,9 +256,11 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
     storage.start()
     champions.start()
     if (cfg.warmer.enabled) warmer.start()
+    tg?.start()
   })
   app.addHook('onClose', async () => {
     hub.closeAll()
+    tg?.stop()
     warmer.stop()
     storage.stop()
     champions.stop()

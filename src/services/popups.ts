@@ -41,12 +41,18 @@ const toPopup = (r: Record<string, any>): AppPopup => ({
   expiresAt: r.expires_at ? new Date(r.expires_at).getTime() : null
 })
 
-/** Popup saat aplikasi dibuka. Tabel kecil, langsung ke PostgreSQL tanpa cache. */
+/** Popup saat aplikasi dibuka. Tabel kecil, di-cache 20 detik. */
+const ACTIVE_TTL_MS = 20_000
+
 export class PopupRepo {
+  private readonly activeCache = new Map<number, { at: number; items: AppPopup[] }>()
+
   constructor(private readonly pool: Pool) {}
 
   /** Yang aktif & belum kedaluwarsa, terbaru dulu. */
   async active(limit = 5): Promise<AppPopup[]> {
+    const hit = this.activeCache.get(limit)
+    if (hit && Date.now() - hit.at < ACTIVE_TTL_MS) return hit.items
     const { rows } = await this.pool.query(
       `SELECT ${COLS} FROM app_popups
        WHERE active AND (expires_at IS NULL OR expires_at > now())
@@ -54,7 +60,9 @@ export class PopupRepo {
        LIMIT $1`,
       [limit]
     )
-    return rows.map(toPopup)
+    const items = rows.map(toPopup)
+    if (this.activeCache.size < 20) this.activeCache.set(limit, { at: Date.now(), items })
+    return items
   }
 
   async create(p: NewAppPopup): Promise<AppPopup> {
@@ -64,11 +72,13 @@ export class PopupRepo {
        RETURNING ${COLS}`,
       [p.title.trim(), (p.body ?? '').trim(), blank(p.imageUrl), blank(p.buttonText), blank(p.buttonUrl), p.repeat ?? false, p.expiresAt ?? null]
     )
+    this.activeCache.clear()
     return toPopup(rows[0])
   }
 
   async remove(id: number): Promise<boolean> {
     const res = await this.pool.query('DELETE FROM app_popups WHERE id = $1', [id])
+    this.activeCache.clear()
     return (res.rowCount ?? 0) > 0
   }
 }

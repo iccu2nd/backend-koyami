@@ -147,8 +147,45 @@ const toUser = (r: Row, ownerEmails: string[] = []): AuthUser => {
 }
 
 /** Akun: hanya masuk dengan Google (ID token). Token = JWT HS256. */
+const USER_ROW_TTL_MS = 3_000
+const USER_ROW_MAX = 5_000
+const AVATAR_TTL_MS = 300_000
+const AVATAR_CACHE_BYTES = 30_000_000
+
 export class AuthService {
   private readonly secret: string
+  private readonly avatarCache = new Map<number, { data: Buffer; mime: string; at: number }>()
+  private avatarCacheBytes = 0
+  private readonly userRows = new Map<number, { row: Row; at: number }>()
+  private readonly userPending = new Map<number, Promise<Row | undefined>>()
+  private forgetRow = (id: number) => void this.userRows.delete(id)
+  private userRow(id: number): Promise<Row | undefined> {
+    const hit = this.userRows.get(id)
+    if (hit && Date.now() - hit.at < USER_ROW_TTL_MS) return Promise.resolve(hit.row)
+    const live = this.userPending.get(id)
+    if (live) return live
+    const p = this.pool
+      .query('SELECT ' + COLS + ' FROM users WHERE id = $1', [id])
+      .then(({ rows }: { rows: Row[] }) => {
+        const row = rows[0]
+        if (!row) {
+          this.userRows.delete(id)
+          return undefined
+        }
+        this.userRows.set(id, { row, at: Date.now() })
+        if (this.userRows.size > USER_ROW_MAX) this.userRows.delete(this.userRows.keys().next().value as number)
+        return row
+      })
+      .finally(() => this.userPending.delete(id))
+    this.userPending.set(id, p)
+    return p
+  }
+  private dropAvatar = (id: number) => {
+    const e = this.avatarCache.get(id)
+    if (!e) return
+    this.avatarCacheBytes -= e.data.length
+    this.avatarCache.delete(id)
+  }
 
   constructor(
     private readonly pool: Pool,
@@ -189,11 +226,11 @@ export class AuthService {
     const m = /^Bearer (.+)$/.exec(authorization ?? '')
     const claims = m ? verifyToken(m[1], this.secret) : null
     if (!claims) throw new UnauthorizedError('Sesi tidak valid, silakan masuk lagi')
-    const { rows } = await this.pool.query('SELECT ' + COLS + ' FROM users WHERE id = $1', [claims.sub])
-    if (!rows[0]) throw new UnauthorizedError('Akun tidak ditemukan')
-    if ((rows[0].tokenVersion ?? 0) !== claims.tv) throw new UnauthorizedError('Sesi sudah dicabut, silakan masuk lagi')
-    this.assertNotBanned(rows[0])
-    return toUser(rows[0], this.cfg.ownerEmails)
+    const row = await this.userRow(claims.sub)
+    if (!row) throw new UnauthorizedError('Akun tidak ditemukan')
+    if ((row.tokenVersion ?? 0) !== claims.tv) throw new UnauthorizedError('Sesi sudah dicabut, silakan masuk lagi')
+    this.assertNotBanned(row)
+    return toUser(row, this.cfg.ownerEmails)
   }
 
   /** Sama seperti me(), tapi 403 jika bukan owner (email di OWNER_EMAILS). */
@@ -273,6 +310,7 @@ export class AuthService {
          RETURNING ` + COLS,
         [userId, setName, name, setUser, username, setBio, bio, setHide, hide, setHideRead, hideRead, setHideFav, hideFav, setHideSeen, hideSeen]
       )
+      this.forgetRow(userId)
       if (rows[0]) return toUser(rows[0], this.cfg.ownerEmails)
     } catch (e) {
       if ((e as { code?: string }).code === '23505') throw new ConflictError('Username sudah dipakai')
@@ -352,20 +390,41 @@ export class AuthService {
       return toUser(current.rows[0], this.cfg.ownerEmails)
     }
     const { rows } = await this.pool.query('UPDATE users SET avatar = $2, avatar_mime = $3, avatar_v = avatar_v + 1 WHERE id = $1 RETURNING ' + COLS, [userId, img, mime])
+    this.dropAvatar(userId)
+    this.forgetRow(userId)
     if (!rows[0]) throw new UnauthorizedError('Akun tidak ditemukan')
     return toUser(rows[0], this.cfg.ownerEmails)
   }
 
   async clearAvatar(userId: number): Promise<AuthUser> {
     const { rows } = await this.pool.query(`UPDATE users SET avatar = NULL, avatar_mime = 'image/jpeg', avatar_v = avatar_v + 1 WHERE id = $1 RETURNING ` + COLS, [userId])
+    this.dropAvatar(userId)
+    this.forgetRow(userId)
     if (!rows[0]) throw new UnauthorizedError('Akun tidak ditemukan')
     return toUser(rows[0], this.cfg.ownerEmails)
   }
 
   async avatarOf(userId: number): Promise<{ data: Buffer; mime: string } | null> {
+    const hit = this.avatarCache.get(userId)
+    if (hit && Date.now() - hit.at < AVATAR_TTL_MS) {
+      this.avatarCache.delete(userId)
+      this.avatarCache.set(userId, hit)
+      return hit
+    }
+    this.dropAvatar(userId)
     const { rows } = await this.pool.query('SELECT avatar, avatar_mime FROM users WHERE id = $1', [userId])
     const data = (rows[0]?.avatar as Buffer | null) ?? null
-    return data ? { data, mime: String(rows[0]?.avatar_mime ?? 'image/jpeg') } : null
+    if (!data) return null
+    const entry = { data, mime: String(rows[0]?.avatar_mime ?? 'image/jpeg'), at: Date.now() }
+    if (data.length <= AVATAR_CACHE_BYTES / 10) {
+      this.avatarCache.set(userId, entry)
+      this.avatarCacheBytes += data.length
+      for (const k of this.avatarCache.keys()) {
+        if (this.avatarCacheBytes <= AVATAR_CACHE_BYTES) break
+        this.dropAvatar(k)
+      }
+    }
+    return entry
   }
 
   // ------------------------------------------------------------------ google

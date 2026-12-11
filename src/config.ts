@@ -23,6 +23,10 @@ export const config = {
   databaseUrl: env.DATABASE_URL ?? 'postgres://scraper:scraper@localhost:5432/scraper',
   redisUrl: env.REDIS_URL ?? 'redis://localhost:6379',
   adminToken: env.ADMIN_TOKEN ?? '',
+  telegram: {
+    token: env.TELEGRAM_BOT_TOKEN ?? '',
+    adminIds: (env.TELEGRAM_ADMIN_IDS ?? '').split(',').map((s: string) => Number(s.trim())).filter((n: number) => Number.isInteger(n) && n > 0)
+  },
   /** Push realtime (FCM): isi FIREBASE_SERVICE_ACCOUNT dengan JSON service account (mentah atau base64). Kosong = push nonaktif. */
   firebaseServiceAccount: env.FIREBASE_SERVICE_ACCOUNT ?? '',
   /** Akun & login. JWT_SECRET wajib diisi di produksi; Google aktif hanya bila GOOGLE_CLIENT_ID diisi. */
@@ -45,7 +49,7 @@ export const config = {
     backup: {
       enabled: !serverless && env.BACKUP_ENABLED !== '0',
       dir: env.BACKUP_DIR ?? 'backups',
-      everyMs: hour(24),
+      everyMs: hour(24 * 7),
       firstDelayMs: min(3),
       keepDaily: positive(env.BACKUP_KEEP_DAILY, 7),
       keepWeekly: positive(env.BACKUP_KEEP_WEEKLY, 4)
@@ -68,12 +72,11 @@ export const config = {
   primaryTimeoutMs: 10000,
   warmer: {
     enabled: true,
-    /** Lebih sering menghangatkan list Home/Explore supaya cache selalu fresh saat app dibuka. */
-    intervalMs: 60_000,
+    intervalMs: min(5),
     enrich: 20,
     maintainEvery: 4,
     /** Crawler katalog: genre hanya dibaca dari DB, jadi DB diisi dalam-dalam (banyak halaman tiap sumber) supaya filter genre berisi banyak seri. */
-    crawl: { pages: 15, catalogPages: 120, genrePages: 4, size: 50, firstDelayMs: 20_000, everyMs: hour(6), enrich: 40, seeds: ['action', 'adventure', 'comedy', 'drama', 'fantasy', 'horror', 'isekai', 'martial arts', 'mystery', 'romance', 'school life', 'sci-fi', 'slice of life', 'supernatural'] }
+    crawl: { pages: 15, catalogPages: 120, genrePages: 4, size: 50, firstDelayMs: 20_000, everyMs: hour(24), enrich: 40, seeds: ['action', 'adventure', 'comedy', 'drama', 'fantasy', 'horror', 'isekai', 'martial arts', 'mystery', 'romance', 'school life', 'sci-fi', 'slice of life', 'supernatural'] }
   },
   /** fresh = dilayani langsung, stale = dilayani + refresh background / saat upstream gagal */
   ttl: {
