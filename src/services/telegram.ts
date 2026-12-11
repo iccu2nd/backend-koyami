@@ -12,6 +12,7 @@ interface Deps { pool: { query(q: string, p?: unknown[]): Promise<{ rows: any[] 
 const HELP = [
   'Admin Koyami',
   '',
+  '/id - lihat id telegram kamu',
   '/status - cek db, redis, storage',
   '/stats - ringkasan data',
   '/cari <kata> - cari user',
@@ -54,7 +55,8 @@ export class TelegramBot {
   }
 
   async send(chat: number, text: string) {
-    for (let i = 0; i < text.length || i === 0; i += 3800) {
+    if (!text) text = '-'
+    for (let i = 0; i < text.length; i += 3800) {
       const r = await this.api('sendMessage', { chat_id: chat, text: text.slice(i, i + 3800) }).catch(e => ({ ok: false, description: (e as Error).message }))
       if (!r.ok) this.d.log.warn({ chat, err: r.description }, 'telegram sendMessage gagal')
     }
@@ -174,19 +176,21 @@ export class TelegramBot {
 
   private async handle(u: any) {
     const m = u.message
-    const text: string = m?.text?.trim() ?? ''
-    if (!text.startsWith('/')) return
+    if (!m?.chat || m.chat.type !== 'private') return
+    const text: string = (m.text ?? '').trim()
+    if (!text) return
     const chat: number = m.chat.id
     const from: number = m.from?.id
-    if (m.chat.type !== 'private') return
+    const match = /^\/([A-Za-z0-9_]+)(?:@\S+)?(?:\s+([\s\S]*))?$/.exec(text)
+    const cmd = match?.[1].toLowerCase()
     if (!this.cfg.adminIds.includes(from)) {
       this.d.log.info({ from }, 'telegram: pesan dari id yang bukan admin')
-      if (text.startsWith('/start') || text.startsWith('/id')) await this.send(chat, `Id kamu: ${from}`)
-      return
+      return this.send(chat, `Kamu bukan admin bot ini.\nId kamu: ${from}`)
     }
-    const [head, ...rest] = text.split(/\s+/)
-    const cmd = head.slice(1).split('@')[0].toLowerCase()
-    const arg = rest.join(' ')
+    if (!match || !cmd) return this.send(chat, 'Kirim perintah, contoh /help')
+    if (cmd === 'id') return this.send(chat, `Id kamu: ${from}`)
+    const arg = (match[2] ?? '').trim()
+    const rest = arg ? arg.split(/\s+/) : []
     try {
       await this.run(chat, cmd, rest, arg)
     } catch (e) {
@@ -206,8 +210,6 @@ export class TelegramBot {
       case 'start':
       case 'help':
         return this.send(chat, HELP)
-      case 'id':
-        return this.send(chat, 'ok')
       case 'status': {
         const db = await store.ping().then(() => 'ok', e => `error ${(e as Error).message}`)
         const rd = await redis.ping().then(() => 'ok', () => 'mati')
@@ -216,7 +218,7 @@ export class TelegramBot {
       }
       case 'stats': {
         const s = await store.adminStats()
-        return this.send(chat, Object.entries(s).map(([k, v]) => `${k}: ${v}`).join('\n'))
+        return this.send(chat, Object.entries(s).map(([k, v]) => `${k}: ${typeof v === 'object' && v !== null ? JSON.stringify(v) : v}`).join('\n'))
       }
       case 'cari': {
         if (!arg) throw new Error('status: /cari <kata>')
