@@ -64,7 +64,7 @@ export class TelegramBot {
     const form = new FormData()
     form.set('chat_id', String(chat))
     form.set('caption', caption)
-    form.set('document', new Blob([data]), name)
+    form.set('document', new Blob([new Uint8Array(data)]), name)
     const r = await fetch(`https://api.telegram.org/bot${this.cfg.token}/sendDocument`, { method: 'POST', body: form })
     const j = (await r.json()) as { ok: boolean; description?: string; result?: { message_id: number } }
     if (!j.ok || !j.result) throw new Error(j.description ?? 'gagal kirim file')
