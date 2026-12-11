@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { PgStore } from '../db/store.js'
@@ -6,7 +7,7 @@ import type { PopupRepo } from './popups.js'
 import type { StorageManager } from './storage/manager.js'
 
 export interface TelegramCfg { token: string; adminIds: number[]; backupDir: string; ownerEmails: string[]; backupEveryMs: number }
-interface Deps { pool: { query(q: string, p?: unknown[]): Promise<{ rows: any[] }> }; store: PgStore; announcements: AnnouncementRepo; popups: PopupRepo; storage: StorageManager; redis: { ping(): Promise<string> }; log: { warn(o: object, m?: string): void } }
+interface Deps { pool: { query(q: string, p?: unknown[]): Promise<{ rows: any[] }> }; store: PgStore; announcements: AnnouncementRepo; popups: PopupRepo; storage: StorageManager; redis: { ping(): Promise<string> }; log: { info(o: object, m?: string): void; warn(o: object, m?: string): void } }
 
 const HELP = [
   'Admin Koyami',
@@ -53,7 +54,10 @@ export class TelegramBot {
   }
 
   async send(chat: number, text: string) {
-    for (let i = 0; i < text.length || i === 0; i += 3800) await this.api('sendMessage', { chat_id: chat, text: text.slice(i, i + 3800) }).catch(() => {})
+    for (let i = 0; i < text.length || i === 0; i += 3800) {
+      const r = await this.api('sendMessage', { chat_id: chat, text: text.slice(i, i + 3800) }).catch(e => ({ ok: false, description: (e as Error).message }))
+      if (!r.ok) this.d.log.warn({ chat, err: r.description }, 'telegram sendMessage gagal')
+    }
   }
 
   private async sendFile(chat: number, name: string, data: Buffer, caption: string): Promise<number> {
@@ -115,6 +119,25 @@ export class TelegramBot {
     setTimeout(() => void this.tick(), 60_000)
   }
 
+  /** Secret header webhook, diturunkan dari token (tanpa env tambahan). */
+  get webhookSecret() {
+    return createHash('sha256').update(`koyami-tg:${this.cfg.token}`).digest('hex').slice(0, 48)
+  }
+
+  /** Mode serverless: pasang webhook ke url publik (dilewati bila sudah sama). */
+  async ensureWebhook(url: string) {
+    const info = await this.api('getWebhookInfo')
+    if (info.ok && info.result?.url === url) return
+    const r = await this.api('setWebhook', { url, secret_token: this.webhookSecret, allowed_updates: ['message'], drop_pending_updates: true })
+    if (!r.ok) throw new Error(r.description ?? 'setWebhook gagal')
+    this.d.log.info({ url }, 'telegram webhook dipasang')
+  }
+
+  /** Dipanggil route webhook (serverless): proses satu update sampai selesai. */
+  async handleUpdate(u: any) {
+    await this.handle(u).catch(e => this.d.log.warn({ err: (e as Error).message }, 'telegram handle'))
+  }
+
   stop() {
     this.running = false
     if (this.timer) clearInterval(this.timer)
@@ -122,18 +145,29 @@ export class TelegramBot {
   }
 
   private async loop() {
-    await this.api('deleteWebhook').catch(() => {})
+    const me = await this.api('getMe').catch(e => ({ ok: false, description: (e as Error).message }) as any)
+    if (!me.ok) this.d.log.warn({ err: me.description }, 'telegram getMe gagal: cek TELEGRAM_BOT_TOKEN & akses ke api.telegram.org')
+    else this.d.log.info({ bot: me.result?.username, admins: this.cfg.adminIds.length }, 'telegram bot aktif (long polling)')
+    const dw = await this.api('deleteWebhook').catch(e => ({ ok: false, description: (e as Error).message }) as any)
+    if (!dw.ok) this.d.log.warn({ err: dw.description }, 'telegram deleteWebhook gagal')
     while (this.running) {
       this.abort = new AbortController()
       try {
         const r = await this.api('getUpdates', { offset: this.offset, timeout: 30, allowed_updates: ['message'] }, this.abort.signal)
-        if (!r.ok) { await new Promise(s => setTimeout(s, r.error_code === 409 ? 15_000 : 5_000)); continue }
+        if (!r.ok) {
+          this.d.log.warn({ code: r.error_code, err: r.description }, r.error_code === 409 ? 'telegram 409: ada instance lain yang polling dengan token ini' : 'telegram getUpdates gagal')
+          await new Promise(s => setTimeout(s, r.error_code === 409 ? 15_000 : 5_000))
+          continue
+        }
         for (const u of r.result as any[]) {
           this.offset = u.update_id + 1
           void this.handle(u).catch(e => this.d.log.warn({ err: (e as Error).message }, 'telegram handle'))
         }
-      } catch {
-        if (this.running) await new Promise(s => setTimeout(s, 5_000))
+      } catch (e) {
+        if (this.running) {
+          this.d.log.warn({ err: (e as Error).message }, 'telegram polling error')
+          await new Promise(s => setTimeout(s, 5_000))
+        }
       }
     }
   }
@@ -146,6 +180,7 @@ export class TelegramBot {
     const from: number = m.from?.id
     if (m.chat.type !== 'private') return
     if (!this.cfg.adminIds.includes(from)) {
+      this.d.log.info({ from }, 'telegram: pesan dari id yang bukan admin')
       if (text.startsWith('/start') || text.startsWith('/id')) await this.send(chat, `Id kamu: ${from}`)
       return
     }

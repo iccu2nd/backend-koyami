@@ -245,13 +245,28 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
     { prefix: '/v1' }
   )
 
-  const tg = !cfg.serverless && cfg.telegram.token && cfg.telegram.adminIds.length
+  if (cfg.telegram.token && !cfg.telegram.adminIds.length) log.warn('TELEGRAM_BOT_TOKEN terisi tapi TELEGRAM_ADMIN_IDS kosong/tidak valid: bot Telegram tidak dijalankan')
+  const tg = cfg.telegram.token && cfg.telegram.adminIds.length
     ? new TelegramBot({ token: cfg.telegram.token, adminIds: cfg.telegram.adminIds, backupDir: cfg.storage.backup.dir, ownerEmails: cfg.auth.ownerEmails, backupEveryMs: cfg.telegram.backupEveryMs }, { pool, store, announcements, popups, storage, redis, log })
     : undefined
 
+  // Serverless: tidak ada polling, update Telegram masuk lewat webhook
+  if (cfg.serverless && tg) {
+    app.post('/v1/internal/telegram', { schema: { hide: true }, config: { rateLimit: false } }, async (req, reply) => {
+      if (req.headers['x-telegram-bot-api-secret-token'] !== tg.webhookSecret) return reply.code(401).send({ ok: false })
+      await tg.handleUpdate(req.body)
+      return { ok: true }
+    })
+  }
+
   // ---- lifecycle ----
   app.addHook('onReady', async () => {
-    if (cfg.serverless) return // tanpa timer latar di serverless
+    if (cfg.serverless) {
+      const host = process.env.PUBLIC_URL?.replace(/\/$/, '') || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : '')
+      if (tg && host) void tg.ensureWebhook(`${host}/v1/internal/telegram`).catch(e => log.warn({ err: (e as Error).message }, 'telegram webhook gagal'))
+      else if (tg) log.warn('telegram: isi PUBLIC_URL agar webhook bisa dipasang')
+      return // tanpa timer latar di serverless
+    }
     views.start()
     storage.start()
     champions.start()
