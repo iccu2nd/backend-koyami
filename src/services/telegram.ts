@@ -5,8 +5,8 @@ import type { AnnouncementRepo } from './announcements.js'
 import type { PopupRepo } from './popups.js'
 import type { StorageManager } from './storage/manager.js'
 
-export interface TelegramCfg { token: string; adminIds: number[]; backupDir: string; ownerEmails: string[] }
-interface Deps { store: PgStore; announcements: AnnouncementRepo; popups: PopupRepo; storage: StorageManager; redis: { ping(): Promise<string> }; log: { warn(o: object, m?: string): void } }
+export interface TelegramCfg { token: string; adminIds: number[]; backupDir: string; ownerEmails: string[]; backupEveryMs: number }
+interface Deps { pool: { query(q: string, p?: unknown[]): Promise<{ rows: any[] }> }; store: PgStore; announcements: AnnouncementRepo; popups: PopupRepo; storage: StorageManager; redis: { ping(): Promise<string> }; log: { warn(o: object, m?: string): void } }
 
 const HELP = [
   'Admin Koyami',
@@ -39,6 +39,7 @@ export class TelegramBot {
   private offset = 0
   private abort?: AbortController
   private busy = false
+  private timer?: ReturnType<typeof setInterval>
 
   constructor(private readonly cfg: TelegramCfg, private readonly d: Deps) {}
 
@@ -55,24 +56,68 @@ export class TelegramBot {
     for (let i = 0; i < text.length || i === 0; i += 3800) await this.api('sendMessage', { chat_id: chat, text: text.slice(i, i + 3800) }).catch(() => {})
   }
 
-  private async sendFile(chat: number, name: string, data: Buffer, caption: string) {
+  private async sendFile(chat: number, name: string, data: Buffer, caption: string): Promise<number> {
     const form = new FormData()
     form.set('chat_id', String(chat))
     form.set('caption', caption)
     form.set('document', new Blob([data]), name)
     const r = await fetch(`https://api.telegram.org/bot${this.cfg.token}/sendDocument`, { method: 'POST', body: form })
-    const j = (await r.json()) as { ok: boolean; description?: string }
-    if (!j.ok) throw new Error(j.description ?? 'gagal kirim file')
+    const j = (await r.json()) as { ok: boolean; description?: string; result?: { message_id: number } }
+    if (!j.ok || !j.result) throw new Error(j.description ?? 'gagal kirim file')
+    return j.result.message_id
+  }
+
+  private async getState(k: string): Promise<string | undefined> {
+    await this.d.pool.query('CREATE TABLE IF NOT EXISTS tg_state (k text PRIMARY KEY, v text NOT NULL)')
+    return (await this.d.pool.query('SELECT v FROM tg_state WHERE k = $1', [k])).rows[0]?.v
+  }
+
+  private async setState(k: string, v: string) {
+    await this.d.pool.query('INSERT INTO tg_state (k, v) VALUES ($1, $2) ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v', [k, v])
+  }
+
+  private async pushBackup(): Promise<string> {
+    const r = await this.d.storage.backup()
+    const data = await readFile(join(this.cfg.backupDir, r.name))
+    const parts = Math.max(1, Math.ceil(data.length / MAX_PART))
+    const caption = `${r.name}\n` + Object.entries(r.counts).map(([k, v]) => `${k}: ${v}`).join(', ')
+    const sent: { chat: number; id: number }[] = []
+    for (const chat of this.cfg.adminIds.slice(0, 1)) {
+      for (let i = 0; i < parts; i++) sent.push({ chat, id: await this.sendFile(chat, parts === 1 ? r.name : `${r.name}.part${String(i + 1).padStart(2, '0')}`, data.subarray(i * MAX_PART, (i + 1) * MAX_PART), parts === 1 ? caption : `${caption}\nbagian ${i + 1}/${parts}`) })
+    }
+    const old: { chat: number; id: number }[] = JSON.parse((await this.getState('msgs').catch(() => undefined)) ?? '[]')
+    await this.setState('msgs', JSON.stringify(sent))
+    await this.setState('last', String(Date.now()))
+    for (const m of old) await this.api('deleteMessage', { chat_id: m.chat, message_id: m.id }).catch(() => {})
+    return parts > 1 ? `${r.name} (${parts} bagian)` : r.name
+  }
+
+  private async tick() {
+    if (this.busy || !this.cfg.backupEveryMs) return
+    const last = Number((await this.getState('last').catch(() => undefined)) ?? 0)
+    if (Date.now() - last < this.cfg.backupEveryMs) return
+    this.busy = true
+    try {
+      await this.pushBackup()
+    } catch (e) {
+      this.d.log.warn({ err: (e as Error).message }, 'telegram backup gagal')
+      await this.send(this.cfg.adminIds[0], `Backup otomatis gagal: ${(e as Error).message}`)
+    } finally {
+      this.busy = false
+    }
   }
 
   start() {
     if (this.running) return
     this.running = true
     void this.loop()
+    this.timer = setInterval(() => void this.tick(), 10 * 60_000)
+    setTimeout(() => void this.tick(), 60_000)
   }
 
   stop() {
     this.running = false
+    if (this.timer) clearInterval(this.timer)
     this.abort?.abort()
   }
 
@@ -207,12 +252,7 @@ export class TelegramBot {
         this.busy = true
         try {
           await this.send(chat, 'Membuat backup...')
-          const r = await storage.backup()
-          const data = await readFile(join(this.cfg.backupDir, r.name))
-          const parts = Math.max(1, Math.ceil(data.length / MAX_PART))
-          const caption = `${r.name}\n` + Object.entries(r.counts).map(([k, v]) => `${k}: ${v}`).join(', ')
-          for (let i = 0; i < parts; i++) await this.sendFile(chat, parts === 1 ? r.name : `${r.name}.part${String(i + 1).padStart(2, '0')}`, data.subarray(i * MAX_PART, (i + 1) * MAX_PART), parts === 1 ? caption : `${caption}\nbagian ${i + 1}/${parts}`)
-          if (parts > 1) await this.send(chat, 'Gabung: cat nama.part* > nama')
+          await this.send(chat, `Selesai: ${await this.pushBackup()}\nBackup sebelumnya sudah dihapus dari chat ini.`)
         } finally {
           this.busy = false
         }

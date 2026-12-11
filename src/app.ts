@@ -246,7 +246,7 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
   )
 
   const tg = !cfg.serverless && cfg.telegram.token && cfg.telegram.adminIds.length
-    ? new TelegramBot({ token: cfg.telegram.token, adminIds: cfg.telegram.adminIds, backupDir: cfg.storage.backup.dir, ownerEmails: cfg.auth.ownerEmails }, { store, announcements, popups, storage, redis, log })
+    ? new TelegramBot({ token: cfg.telegram.token, adminIds: cfg.telegram.adminIds, backupDir: cfg.storage.backup.dir, ownerEmails: cfg.auth.ownerEmails, backupEveryMs: cfg.telegram.backupEveryMs }, { pool, store, announcements, popups, storage, redis, log })
     : undefined
 
   // ---- lifecycle ----

@@ -130,4 +130,4 @@ Tiap season berganti (60 hari ≈ 2 bulan, 00.00 WIB), tiga teratas papan XP sea
 **Pencarian & genre lengkap:** `/v1/search` menunggu semua provider lebih lama (`searchGraceMs`/`searchTimeoutMs`), menggabungkan hasil live Shinigami + Lumos (API + katalog) + Kiryuu, lalu menambahkan seri tersimpan di DB yang belum muncul. Crawler (`warmer.crawl`) kini menarik katalog LENGKAP tiap provider (`catalog()`, `catalogPages`) dan semua genre yang dikenal (`genrePages`), sehingga `/v1/genres` & `/v1/genres/{slug}/series` memuat isi ketiga provider.
 
 ## Bot Telegram admin
-Env: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_IDS` (id angka, pisah koma). Bot memakai long polling, hanya membalas id di daftar admin. Kirim `/help` untuk daftar perintah.
+Env: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_IDS` (id angka, pisah koma). Bot memakai long polling, hanya membalas id di daftar admin. Kirim `/help` untuk daftar perintah. Backup otomatis ke Telegram tiap `TELEGRAM_BACKUP_HOURS` jam (default 12, 0 = mati); backup lama di chat dihapus otomatis.

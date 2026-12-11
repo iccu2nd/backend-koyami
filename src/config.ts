@@ -25,6 +25,7 @@ export const config = {
   adminToken: env.ADMIN_TOKEN ?? '',
   telegram: {
     token: env.TELEGRAM_BOT_TOKEN ?? '',
+    backupEveryMs: Number(env.TELEGRAM_BACKUP_HOURS ?? 12) * 3_600_000,
     adminIds: (env.TELEGRAM_ADMIN_IDS ?? '').split(',').map((s: string) => Number(s.trim())).filter((n: number) => Number.isInteger(n) && n > 0)
   },
   /** Push realtime (FCM): isi FIREBASE_SERVICE_ACCOUNT dengan JSON service account (mentah atau base64). Kosong = push nonaktif. */
