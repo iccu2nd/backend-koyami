@@ -17,6 +17,8 @@ import { authRoutes } from './routes/auth.js'
 import { catalogRoutes } from './routes/catalog.js'
 import { chatRoutes } from './routes/chat.js'
 import { giveawayRoutes } from './routes/giveaways.js'
+import { eventRoutes } from './routes/events.js'
+import { EventService } from './services/events.js'
 import { coinRoutes } from './routes/coins.js'
 import { friendRoutes } from './routes/friends.js'
 import { FriendService } from './services/friends.js'
@@ -213,6 +215,7 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
       await v1.register(stickerRoutes, { stickers })
       await v1.register(chatRoutes, { auth, chat, giveaways })
       await v1.register(giveawayRoutes, { auth, chat, giveaways })
+      await v1.register(eventRoutes, { auth, events: new EventService(pool) })
       await v1.register(xpRoutes, { auth, xp })
       await v1.register(coinRoutes, { auth, coins })
       await v1.register(friendRoutes, { auth, friends })
