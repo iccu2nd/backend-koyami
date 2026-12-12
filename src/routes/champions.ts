@@ -6,7 +6,6 @@ import { tokenMatches } from './announcements.js'
 const limit = (max: number) => ({ rateLimit: { max, timeWindow: '1 minute' } })
 
 export const championRoutes: FastifyPluginAsync<{ champions: SeasonChampions; cronSecret?: string }> = async (app, { champions, cronSecret = '' }) => {
-  // Publik: berapa kali & kapan seorang pengguna menjadi juara 1-3 papan XP season.
   app.get<{ Params: { id: number } }>(
     '/users/:id/champions',
     {
@@ -19,7 +18,6 @@ export const championRoutes: FastifyPluginAsync<{ champions: SeasonChampions; cr
     }
   )
 
-  // Untuk mode serverless (tanpa timer latar): panggil berkala dari cron, mis. sekali sehari (00.05 WIB).
   app.get('/internal/champions/cron', { config: limit(5), schema: { hide: true } }, async req => {
     const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1]
     if (!cronSecret || !tokenMatches(bearer, cronSecret)) throw new UnauthorizedError('Cron secret tidak valid')

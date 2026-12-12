@@ -10,11 +10,11 @@ test('topThree: id -> peringkat 1-3, di-cache, dan withTopRank menandai penulisn
   const xp = new XpService(pool as any)
   assert.deepEqual([...(await xp.topThree())], [[7, 1], [3, 2], [9, 3]])
   await xp.topThree()
-  assert.equal(calls, 1) // cache 30 dtk
+  assert.equal(calls, 1)
   const items: Row[] = [{ user: { id: 3 } }, { user: { id: 4 } }]
   await withTopRank(xp, items)
   assert.equal(items[0].user.topRank, 2)
-  assert.equal('topRank' in items[1].user, false) // bukan juara: tanpa field
+  assert.equal('topRank' in items[1].user, false)
 })
 
 test('withTopRank: query gagal atau tanpa xp = daftar apa adanya', async () => {
@@ -22,5 +22,5 @@ test('withTopRank: query gagal atau tanpa xp = daftar apa adanya', async () => {
   const items: Row[] = [{ user: { id: 1 } }]
   assert.equal((await withTopRank(xp, items))[0].user.topRank, undefined)
   assert.equal((await withTopRank(undefined, items))[0].user.topRank, undefined)
-  assert.equal((await withTopRank({ award: async () => 1 } as any, items))[0].user.topRank, undefined) // stub tanpa topThree
+  assert.equal((await withTopRank({ award: async () => 1 } as any, items))[0].user.topRank, undefined)
 })

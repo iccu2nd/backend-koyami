@@ -27,7 +27,6 @@ export const authRoutes: FastifyPluginAsync<{ auth: AuthService; storage?: Stora
     }
   )
 
-  // ---- foto profil: JPEG mentah (app sudah memotong persegi & mengecilkan ke ±384px) ----
   app.addContentTypeParser('image/jpeg', { parseAs: 'buffer', bodyLimit: MAX_AVATAR_BYTES }, (_req, body, done) => done(null, body))
 
   app.put('/auth/me/avatar', { schema: { tags: ['auth'], summary: 'Ganti foto profil (body = image/jpeg maks. 300 KB)' }, config: limit(10) }, async (req, reply) => {
@@ -46,7 +45,6 @@ export const authRoutes: FastifyPluginAsync<{ auth: AuthService; storage?: Stora
     return { data: await auth.clearAvatar(user.id) }
   })
 
-  // Publik (dipakai Coil/gambar): URL memuat ?v=<avatarV> sehingga aman di-cache lama.
   app.get(
     '/users/:id/avatar',
     { schema: { tags: ['auth'], summary: 'Foto profil pengguna', params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } } } }, config: limit(300) },
@@ -63,14 +61,12 @@ export const authRoutes: FastifyPluginAsync<{ auth: AuthService; storage?: Stora
     }
   )
 
-  // Publik: profil singkat pengguna lain (nama, level, XP, kapan bergabung, jumlah komentar).
   app.get(
     '/users/:id',
     { schema: { tags: ['auth'], summary: 'Profil publik pengguna', params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } } } }, config: limit(120) },
     async (req, reply) => {
       reply.headers({ 'cache-control': 'public, max-age=30' })
       const profile = await auth.publicProfile((req.params as { id: number }).id)
-      // Tag juara 1-3 papan season; hanya hiasan, gagal = profil tanpa tag.
       const topRank = await xp?.topThree().then(m => m.get(profile.id)).catch(() => undefined)
       return { data: topRank ? { ...profile, topRank } : profile }
     }

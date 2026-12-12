@@ -14,7 +14,6 @@ export class MemoryKV implements KV {
   }
 }
 
-/** Ganti global fetch dengan router berbasis substring URL. */
 export function mockFetch(routes: Record<string, () => { status?: number; json?: unknown; text?: string }>) {
   const calls: string[] = []
   const original = globalThis.fetch

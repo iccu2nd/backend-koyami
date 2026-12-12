@@ -30,7 +30,6 @@ interface LibraryEntry {
   updatedAt: number
 }
 
-// eslint-disable-next-line no-control-regex
 const CTRL = /[\u0000-\u001f\u007f]/g
 const clean = (v: unknown, max: number) => [...String(v ?? '').replace(CTRL, '').trim()].slice(0, max).join('')
 const num = (v: unknown) => {
@@ -67,7 +66,6 @@ export function normalize(raw: unknown): LibraryEntry | null {
   }
 }
 
-/** Gabungkan dua versi satu seri: bookmark mengikuti yang terbaru diubah; chapter dibaca digabung (kecuali riwayat direset di versi yang lebih baru). */
 function merge(a: LibraryEntry, b: LibraryEntry): LibraryEntry {
   const [older, newer] = a.updatedAt > b.updatedAt ? [b, a] : [a, b]
   const reset = newer.cleared
@@ -113,7 +111,6 @@ const fromRow = (r: any): LibraryEntry => ({
   updatedAt: Number(r.updated_at ?? 0)
 })
 
-/** Sinkronisasi pustaka (bookmark + chapter dibaca) per akun, lintas perangkat. */
 export class LibraryService {
   constructor(private readonly pool: Pool) {}
 

@@ -57,24 +57,20 @@ import { SeasonChampions } from './services/champions.js'
 import { XpService } from './services/xp.js'
 import { TelegramBot } from './services/telegram.js'
 
-/** Composition root: merangkai semua dependensi. */
 export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
-  // Swagger publik hanya di non-produksi, kecuali ENABLE_DOCS=1
   const docs = opts.docs ?? (process.env.NODE_ENV !== 'production' || process.env.ENABLE_DOCS === '1')
   const app = Fastify({
     logger: { level: cfg.logLevel },
-    // number -> fungsi: tipe opsi Fastify tidak menerima number; semantik sama (percaya `n` hop terdekat)
     trustProxy:
       typeof cfg.trustProxy === 'number'
         ? ((_addr: string, hop: number) => hop < (cfg.trustProxy as number))
         : cfg.trustProxy,
     maxParamLength: 300,
-    keepAliveTimeout: 65_000, // > idle timeout proxy (Railway/Nginx ~60s): koneksi dipakai ulang, tanpa handshake TLS ulang
+    keepAliveTimeout: 65_000,
     connectionTimeout: 30_000
   })
   const log = app.log
 
-  // ---- PostgreSQL ----
   const pool = createPool(cfg)
   if (cfg.autoMigrate) {
     const applied = await migrate(pool)
@@ -85,7 +81,6 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
   const push = new PushService(cfg.firebaseServiceAccount, app.log, store)
   if (push.configured) store.onNewChapters((s, chapters) => push.newChapter(s, chapters))
 
-  // ---- Redis (opsional saat runtime: jika mati, cache dilewati) ----
   const redis = new Redis(cfg.redisUrl, {
     maxRetriesPerRequest: 1,
     enableOfflineQueue: false,
@@ -99,25 +94,21 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
       log.warn({ err: e.message }, 'redis error')
     }
   })
-  // Koneksi Redis & sinkron provider berjalan paralel (memotong cold start).
   const adapters = createProviders(cfg.providers)
   await Promise.all([
     Promise.race([new Promise(r => redis.once('ready', r)), new Promise(r => setTimeout(r, 3_000))]),
     store.syncProviders(adapters.map(a => ({ key: a.key, name: a.name, baseUrl: a.baseUrl })))
   ])
 
-  // ---- domain ----
   const views = new ViewCounter(store, log, 15_000, cfg.serverless)
   const svc = new ScraperService({ adapters, cache: new Cache(redis, log), store, views, log, cfg })
   const warmer = new Warmer(svc, store, cfg.providers, log, { ...cfg.warmer, watchNew: push.configured }, storage)
 
-  // ---- header keamanan di semua respons ----
   app.addHook('onSend', async (_req, reply, payload) => {
     applySecurityHeaders(reply)
     return payload
   })
 
-  // ---- ETag (dihitung sebelum kompresi) ----
   app.addHook('onSend', async (req, reply, payload) => {
     if (req.method !== 'GET' || reply.statusCode !== 200 || typeof payload !== 'string') return payload
     const etag = `W/"${createHash('sha1').update(payload).digest('base64url').slice(0, 22)}"`
@@ -130,7 +121,6 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
   })
   await app.register(compress, { threshold: 1024, encodings: ['gzip', 'deflate'] })
 
-  // ---- rate limit: counter di memori proses (tanpa round-trip Redis di setiap request) ----
   await app.register(rateLimit, {
     max: cfg.rateLimitMax,
     timeWindow: '1 minute',
@@ -139,7 +129,6 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
     allowList: req => req.url.startsWith('/docs') || req.url === '/health'
   })
 
-  // ---- dokumentasi (dimuat dinamis: instance API murni tidak menanggung biaya swagger saat start) ----
   if (docs) {
     const [{ default: swagger }, { default: swaggerUi }] = await Promise.all([import('@fastify/swagger'), import('@fastify/swagger-ui')])
     await app.register(swagger, {
@@ -180,7 +169,6 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
   const popups = new PopupRepo(pool)
   const premium = new PremiumService(pool)
 
-  // ---- error handling ----
   app.setErrorHandler((err: any, req, reply) => {
     let status = 500
     let code = 'INTERNAL_ERROR'
@@ -210,7 +198,6 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
     void reply.code(404).send({ error: { code: 'ROUTE_NOT_FOUND', message: 'Route not found' } })
   })
 
-  // ---- routes ----
   app.get('/', { schema: { hide: true } }, async (_req, reply) => (docs ? reply.redirect('/docs') : reply.send({ name: 'Unified Scraper API' })))
   if (!cfg.serverless) {
     const { default: websocket } = await import('@fastify/websocket')
@@ -250,7 +237,6 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
     ? new TelegramBot({ token: cfg.telegram.token, adminIds: cfg.telegram.adminIds, backupDir: cfg.storage.backup.dir, ownerEmails: cfg.auth.ownerEmails, backupEveryMs: cfg.telegram.backupEveryMs }, { pool, store, announcements, popups, storage, redis, log })
     : undefined
 
-  // Serverless: tidak ada polling, update Telegram masuk lewat webhook
   if (cfg.serverless && tg) {
     app.post('/v1/internal/telegram', { schema: { hide: true }, config: { rateLimit: false } }, async (req, reply) => {
       if (req.headers['x-telegram-bot-api-secret-token'] !== tg.webhookSecret) return reply.code(401).send({ ok: false })
@@ -259,13 +245,12 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
     })
   }
 
-  // ---- lifecycle ----
   app.addHook('onReady', async () => {
     if (cfg.serverless) {
       const host = process.env.PUBLIC_URL?.replace(/\/$/, '') || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : '')
       if (tg && host) void tg.ensureWebhook(`${host}/v1/internal/telegram`).catch(e => log.warn({ err: (e as Error).message }, 'telegram webhook gagal'))
       else if (tg) log.warn('telegram: isi PUBLIC_URL agar webhook bisa dipasang')
-      return // tanpa timer latar di serverless
+      return
     }
     views.start()
     storage.start()

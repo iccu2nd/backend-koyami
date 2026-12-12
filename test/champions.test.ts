@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { SeasonChampions } from '../src/services/champions.js'
 
 const log = { warn() {}, info() {}, error() {} } as any
-// 30 Jan 2027 03:00 WIB = awal season 2 -> season yang baru selesai: season 1 (1 Des – 29 Jan, 60 hari)
 const NOW = Date.parse('2027-01-30T03:00:00+07:00')
 
 function fakePool(pending: any[] = []) {
@@ -34,11 +33,11 @@ test('finalize: membekukan season lalu sekali saja, lalu mengirim push ke tiap j
   assert.equal(r1.inserted, 3)
   assert.equal(r1.notified, 2)
   const ins = pool.calls.find(c => /INSERT INTO season_winners/.test(c.sql))!
-  assert.deepEqual(ins.p, ['2026-12-01', '2027-01-30', 1]) // [awal season 1, awal season 2)
+  assert.deepEqual(ins.p, ['2026-12-01', '2027-01-30', 1])
   assert.deepEqual(sent, [[7, 1, 900, 1], [3, 2, 500, 1]])
   assert.equal(pool.calls.filter(c => /UPDATE season_winners SET notified_at/.test(c.sql)).length, 2)
 
-  const r2 = await svc.finalize(NOW + 60_000) // putaran berikutnya: season yang sama tidak dibekukan ulang
+  const r2 = await svc.finalize(NOW + 60_000)
   assert.equal(r2.inserted, 0)
   assert.equal(pool.calls.filter(c => /INSERT INTO season_winners/.test(c.sql)).length, 1)
 })
@@ -80,7 +79,6 @@ test('history: hitungan per peringkat + juara terbaru dengan weekStart = awal se
   assert.deepEqual(h.recent.map(r => [r.season, r.rank]), [[2, 1], [1, 3]])
 })
 
-// ---- hadiah & pengumuman season ----
 test('finalize: Veteran dicatat, frame juara dipasang otomatis hanya bila ada juara baru', async () => {
   const pool = fakePool()
   await new SeasonChampions(pool as any, log).finalize(NOW)
@@ -89,7 +87,7 @@ test('finalize: Veteran dicatat, frame juara dipasang otomatis hanya bila ada ju
   assert.match(part.sql, /rank <= 3 OR r\.wxp >= 50/)
   const eq = pool.calls.find(c => /UPDATE users u SET frame/.test(c.sql))!
   assert.deepEqual(eq.p, [1])
-  assert.match(eq.sql, /u\.frame IS NULL OR u\.frame = ''/) // tidak menimpa frame pilihan sendiri
+  assert.match(eq.sql, /u\.frame IS NULL OR u\.frame = ''/)
 })
 
 function announcePool(claims: Record<string, boolean>, ending: any[] = []) {
@@ -112,15 +110,15 @@ test('pengumuman: "season dimulai" dalam 2 hari pertama, sekali per season, hany
   await new SeasonChampions(pool as any, log, push).finalize(Date.parse('2026-12-01T09:00:00+07:00'))
   assert.deepEqual(starts, [1])
 
-  const lagi = announcePool({ start: false }) // sudah pernah diklaim (mis. setelah restart): tidak dikirim lagi
+  const lagi = announcePool({ start: false })
   await new SeasonChampions(lagi as any, log, push).finalize(Date.parse('2026-12-01T09:30:00+07:00'))
   assert.deepEqual(starts, [1])
 
-  const telat = announcePool({ start: true }) // lewat 2 hari sejak awal season: tidak lagi diumumkan
+  const telat = announcePool({ start: true })
   await new SeasonChampions(telat as any, log, push).finalize(Date.parse('2026-12-10T09:00:00+07:00'))
   assert.equal(telat.calls.some(c => /INSERT INTO season_notices/.test(c.sql)), false)
 
-  const mati = announcePool({ start: true }) // push mati: jangan klaim, supaya bisa dikirim begitu menyala
+  const mati = announcePool({ start: true })
   await new SeasonChampions(mati as any, log, { ...push, ready: async () => false }).finalize(Date.parse('2026-12-01T09:00:00+07:00'))
   assert.equal(mati.calls.some(c => /INSERT INTO season_notices/.test(c.sql)), false)
 })
@@ -130,13 +128,12 @@ test('pengumuman: "segera berakhir" 3 hari terakhir, personal (peringkat + selis
   const push = { configured: true, champion: async () => true, ready: async () => true, seasonEnding: async (...a: any[]) => (got.push(a), true) }
   const rows = [{ user_id: 5, rank: 1, gap: 0 }, { user_id: 8, rank: 2, gap: 31 }]
   const pool = announcePool({ ending: true }, rows)
-  // season 1 berakhir 30 Jan 00.00 WIB; 28 Jan 12.00 WIB = sisa 1,5 hari -> 2 hari
   await new SeasonChampions(pool as any, log, push).finalize(Date.parse('2027-01-28T12:00:00+07:00'))
   assert.deepEqual(got, [[5, 1, 1, 0, 2], [8, 1, 2, 31, 2]])
   const q = pool.calls.find(c => /lag\(wxp\)/.test(c.sql))!
   assert.deepEqual(q.p, ['2026-12-01', '2027-01-30'])
 
-  const awal = announcePool({ ending: true }, rows) // jauh dari akhir season: tidak ada
+  const awal = announcePool({ ending: true }, rows)
   await new SeasonChampions(awal as any, log, push).finalize(Date.parse('2027-01-10T12:00:00+07:00'))
   assert.equal(awal.calls.some(c => /lag\(wxp\)/.test(c.sql)), false)
 })

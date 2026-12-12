@@ -1,7 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
 
-/** Primitif auth tanpa dependensi: token HS256 (JWT). Murni, mudah diuji. */
-
 const b64u = (v: Buffer | string) => Buffer.from(v).toString('base64url')
 
 export function signToken(sub: number, secret: string, ttlSec: number, now = Date.now(), tv = 0): string {
@@ -12,7 +10,6 @@ export function signToken(sub: number, secret: string, ttlSec: number, now = Dat
   return `${head}.${body}.${sig}`
 }
 
-/** `tv` = versi token akun; naik saat "keluar dari semua perangkat" sehingga token lama langsung mati. Token lama tanpa `tv` dianggap 0. */
 export function verifyToken(token: string, secret: string, now = Date.now()): { sub: number; tv: number } | null {
   const parts = token.split('.')
   if (parts.length !== 3) return null
@@ -29,17 +26,14 @@ export function verifyToken(token: string, secret: string, now = Date.now()): { 
   }
 }
 
-// ---- validasi input (pesan Indonesia, ditampilkan langsung di app) ----
 export const USERNAME_RE = /^[A-Za-z0-9]{3,20}$/
 export const USERNAME_MSG = 'Username 3–20 karakter, hanya huruf dan angka (tanpa spasi atau simbol)'
 
-/** Username otomatis dari nama bebas (dari email): hanya karakter yang diizinkan, 3–20 karakter. */
 export function slugUsername(raw: string): string {
   const s = raw.replace(/[^A-Za-z0-9]+/g, '').slice(0, 16)
   return s.length >= 3 ? s : `user${s}`.slice(0, 16)
 }
 
-/** Sisa waktu cooldown yang ramah dibaca: "6 hari 3 jam", "5 jam 12 menit", "12 menit", "<1 menit". */
 export function formatCooldown(sec: number): string {
   const m = Math.ceil(sec / 60)
   const d = Math.floor(m / 1440)

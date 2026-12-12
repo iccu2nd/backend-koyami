@@ -326,7 +326,6 @@ export class PgStore implements Store {
     await this.pool.query('DELETE FROM chapter_health WHERE provider = $1 AND ref = $2', [provider, ref])
   }
 
-  /** Seri yang laporan chapter rusaknya (3 hari terakhir) sudah mencakup semua chapter-nya (maks. 3 chapter dihitung "semua"). */
   async brokenSeries(): Promise<string[]> {
     const { rows } = await this.pool.query<Row>(
       `SELECT h.series_provider || ':' || h.series_ref AS id
@@ -348,12 +347,6 @@ export class PgStore implements Store {
     return r ? { provider: r.provider as ProviderKey, seriesRef: r.series_ref as string, ref: r.ref as string, number: r.number_text as string } : null
   }
 
-  // ---- listing dari DB (dedupe lintas provider berdasarkan norm_title) ----
-
-  /**
-   * Satu baris per norm_title (provider berprioritas tertinggi menang).
-   * Genre & sumber alternatif diambil terpisah hanya untuk baris yang lolos LIMIT.
-   */
   private async list(
     q: { select?: string; join?: string; where?: string; params: unknown[]; order: string },
     { limit, offset }: DbPage
@@ -433,7 +426,6 @@ export class PgStore implements Store {
     )
   }
 
-  /** Skor = total hit detail dalam `days` hari terakhir (semua provider untuk judul yang sama); seri tanpa hit diurutkan rating lalu terbaru. */
   popular(p: DbPage & { days: number }) {
     return this.list(
       {
@@ -448,11 +440,6 @@ export class PgStore implements Store {
     )
   }
 
-  /**
-   * Rekomendasi = rating tertinggi dulu, lalu seri dengan chapter terbanyak, lalu yang terbaru.
-   * Rating BUKAN syarat: Shinigami tidak punya rating di list-nya (null), jadi dulu hasilnya kosong.
-   * Seri tanpa cover diurutkan paling belakang (bukan dibuang, supaya hasil tidak kosong).
-   */
   recommended(p: DbPage) {
     return this.list(
       {
@@ -473,7 +460,6 @@ export class PgStore implements Store {
     return rows.map(r => ({ slug: r.slug, name: r.name, count: r.n }))
   }
 
-  /** Sortir & filter format/status dilakukan di SQL (whitelist, bukan input mentah). */
   byGenre(slug: string, p: DbPage & GenreFilters) {
     const params: unknown[] = [slug]
     const where = ['g.slug = $1']
@@ -550,10 +536,6 @@ export class PgStore implements Store {
     )
   }
 
-  /**
-   * Seri yang perlu diperkaya lewat halaman detail: (1) cover kosong/rusak (diurutkan paling dulu; dicoba ulang tiap 6 jam
-   * bila detail pun tak punya cover) atau (2) belum pernah diambil detailnya dan tanpa genre.
-   */
   async needingDetail(limit: number) {
     const { rows } = await this.pool.query<Row>(
       `SELECT s.provider, s.ref FROM series s
@@ -573,8 +555,6 @@ export class PgStore implements Store {
     const { viewRetentionDays } = await this.policy()
     await this.pool.query('DELETE FROM series_views WHERE day < CURRENT_DATE - $1::int', [viewRetentionDays])
   }
-
-  // ---- Admin: kontrol penuh atas data di DB ----
 
   async pushSettings() {
     const { rows } = await this.pool.query<Row>('SELECT enabled, new_chapter FROM push_settings WHERE id = 1')
@@ -617,7 +597,6 @@ export class PgStore implements Store {
     }
   }
 
-  /** List seri mentah dari DB (tidak dedupe), untuk admin. */
   async adminListSeries(opts: { q?: string; provider?: string; limit: number; offset: number }) {
     const params: unknown[] = []
     const where: string[] = []
@@ -838,7 +817,6 @@ export class PgStore implements Store {
     return (rowCount ?? 0) > 0
   }
 
-  /** Kolom user untuk panel admin (+ status moderasi). */
   private static readonly ADMIN_USER_COLS = `u.id, u.username, u.email, u.display_name AS "displayName", u.bio, u.xp, u.coins, u.verified, u.premium,
               u.created_at AS "createdAt", CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS "avatarV",
               u.banned_at AS "bannedAt", u.ban_reason AS "banReason", u.muted_until AS "mutedUntil", u.mute_reason AS "muteReason",
@@ -856,7 +834,7 @@ export class PgStore implements Store {
       xp: Number(r.xp ?? 0),
       level: levelFor(Number(r.xp ?? 0)).level,
       coins: Number(r.coins ?? 0),
-      verified: r.verified === true || (!!email && ownerEmails.includes(email)), // owner otomatis terverifikasi
+      verified: r.verified === true || (!!email && ownerEmails.includes(email)),
       premium: r.premium === true,
       avatarV: Number(r.avatarV ?? 0),
       hasAvatar: r.avatarV != null && Number(r.avatarV) > 0 && r.hasAvatar !== false,
@@ -870,7 +848,6 @@ export class PgStore implements Store {
     }
   }
 
-  /** `filter`: banned | muted | verified | premium | avatar (punya foto) — kosong = semua. */
   async adminListUsers(opts: { q?: string; filter?: string; sort?: string; limit: number; offset: number; ownerEmails?: string[] }) {
     const params: unknown[] = []
     const where: string[] = []
@@ -906,10 +883,6 @@ export class PgStore implements Store {
     return rows[0] ? this.adminUser(rows[0], ownerEmails) : null
   }
 
-  /**
-   * Moderasi satu user. `muteDays` = lama bisu (hari); `muted: true` tanpa `muteDays` = permanen.
-   * Akun owner tidak bisa diblokir/dibisukan. Mengembalikan baris user terbaru, atau null bila tak ada.
-   */
   async adminModerateUser(
     userId: number,
     p: { verified?: boolean; premium?: boolean; banned?: boolean; banReason?: string | null; muted?: boolean; muteDays?: number | null; muteReason?: string | null; clearBio?: boolean; clearName?: boolean },
@@ -936,10 +909,6 @@ export class PgStore implements Store {
     return this.adminGetUser(userId, ownerEmails)
   }
 
-  /**
-   * Atur XP/level user. Tepat satu dari: `xp` (nilai total), `level` (XP minimum level itu), `delta` (tambah/kurang).
-   * Hasil dibatasi 0..XP_MAX. Buku besar `xp_events` (papan peringkat season) tidak diubah.
-   */
   async adminSetXp(userId: number, p: { xp?: number; level?: number; delta?: number }, ownerEmails: string[] = []) {
     const given = [p.xp, p.level, p.delta].filter(v => v !== undefined).length
     if (given !== 1) throw new Error('status: isi salah satu: xp, level, atau delta')
@@ -954,31 +923,26 @@ export class PgStore implements Store {
     return this.adminGetUser(userId, ownerEmails)
   }
 
-  /** Hapus SEMUA pesan Global Chat. Mengembalikan jumlah pesan yang terhapus. */
   async adminClearChat(): Promise<number> {
     const { rowCount } = await this.pool.query('DELETE FROM chat_messages')
     return rowCount ?? 0
   }
 
-  /** Hapus semua pesan Global Chat milik satu user. */
   async adminDeleteUserChat(userId: number): Promise<number> {
     const { rowCount } = await this.pool.query('DELETE FROM chat_messages WHERE user_id = $1', [userId])
     return rowCount ?? 0
   }
 
-  /** Hapus foto profil user (avatar_v dinaikkan supaya cache app/Coil ikut basi). */
   async adminClearUserAvatar(userId: number, ownerEmails: string[] = []) {
     const { rowCount } = await this.pool.query('UPDATE users SET avatar = NULL, avatar_v = avatar_v + 1 WHERE id = $1', [userId])
     return (rowCount ?? 0) > 0 ? this.adminGetUser(userId, ownerEmails) : null
   }
 
-  /** Cabut semua sesi/token satu user (token_version + 1). null bila user tidak ada. */
   async adminRevokeUserSessions(userId: number): Promise<boolean> {
     const { rowCount } = await this.pool.query('UPDATE users SET token_version = token_version + 1 WHERE id = $1', [userId])
     return (rowCount ?? 0) > 0
   }
 
-  /** Cabut semua sesi SEMUA user. `exceptUserId` dilewati supaya admin pemanggil tetap masuk. Mengembalikan jumlah akun terdampak. */
   async adminRevokeAllSessions(exceptUserId?: number): Promise<number> {
     const { rowCount } = await this.pool.query(
       'UPDATE users SET token_version = token_version + 1 WHERE ($1::int IS NULL OR id <> $1::int)',
@@ -987,13 +951,11 @@ export class PgStore implements Store {
     return rowCount ?? 0
   }
 
-  /** Hapus semua komentar & balasan milik user (suara & balasan orang lain pada komentar itu ikut terhapus). */
   async adminDeleteUserComments(userId: number) {
     const { rowCount } = await this.pool.query('DELETE FROM comments WHERE user_id = $1', [userId])
     return rowCount ?? 0
   }
 
-  /** Semua komentar (termasuk balasan), terbaru dulu. `q` mencari di isi komentar, username, atau nama tampilan. */
   async adminListComments(opts: { q?: string; limit: number; offset: number }) {
     const params: unknown[] = []
     let w = ''
@@ -1026,7 +988,6 @@ export class PgStore implements Store {
     return (rowCount ?? 0) > 0
   }
 
-  /** Komentar / pesan chat yang dilaporkan user, paling banyak dilaporkan dulu. Laporan ikut terhapus bersama isinya. */
   async adminListReports(kind: 'comment' | 'chat', opts: { limit: number; offset: number }) {
     const comment = kind === 'comment'
     const { rows } = await this.pool.query<Row>(
@@ -1056,7 +1017,6 @@ export class PgStore implements Store {
     }
   }
 
-  /** "Abaikan": hapus laporan sebuah komentar / pesan, isinya tetap. */
   async adminDismissReports(kind: 'comment' | 'chat', id: number) {
     const { rowCount } = await this.pool.query(
       kind === 'comment' ? 'DELETE FROM comment_reports WHERE comment_id = $1' : 'DELETE FROM chat_reports WHERE message_id = $1',
@@ -1065,7 +1025,6 @@ export class PgStore implements Store {
     return (rowCount ?? 0) > 0
   }
 
-  /** Hapus akun permanen (kecuali owner). null = tidak ada; false = akun owner. */
   async adminDeleteUser(userId: number, ownerEmails: string[] = []) {
     const cur = await this.adminGetUser(userId, ownerEmails)
     if (!cur) return null

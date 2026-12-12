@@ -27,11 +27,11 @@ test('frame juara season: bukan Premium boleh memakai bila memang juara; peringk
       return /min\(rank\)/.test(sql) ? { rows: [{ best: 2 }] } : { rows: [] }
     }
   } as any)
-  await svc.setStyle(1, false, { frame: 'champ3' }) // juara terbaik #2 -> frame Top 3 boleh
+  await svc.setStyle(1, false, { frame: 'champ3' })
   assert.deepEqual(calls.at(-1), [1, false, null, true, 'champ3'])
   await svc.setStyle(1, false, { frame: 'champ2' })
   await assert.rejects(svc.setStyle(1, false, { frame: 'champ1' }), /hadiah juara/)
-  await assert.rejects(svc.setStyle(1, false, { frame: 'gold' }), /khusus Premium/) // frame biasa tetap Premium
+  await assert.rejects(svc.setStyle(1, false, { frame: 'gold' }), /khusus Premium/)
   const none = new PremiumService({ async query() { return { rows: [{ best: null }] } } } as any)
-  await assert.rejects(none.setStyle(1, true, { frame: 'champ3' }), /hadiah juara/) // Premium pun tak membuka frame juara
+  await assert.rejects(none.setStyle(1, true, { frame: 'champ3' }), /hadiah juara/)
 })

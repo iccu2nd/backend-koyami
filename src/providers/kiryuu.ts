@@ -3,10 +3,8 @@ import { cid, isoDate, memo, numOrNull, pathSegment, sid, slugify, splitOnce } f
 import type { BrowseOptions, ChapterContent, ChapterSummary, ProviderAdapter, SeriesDetail, SeriesStatus, SeriesSummary } from '../core/types.js'
 
 const KEY = 'kiryuu'
-// Kiryuu sering pindah domain (v1..v7); ubah di sini atau lewat env KIRYUU_BASE.
 const BASE = (process.env.KIRYUU_BASE || 'https://v7.kiryuu.to').replace(/\/+$/, '')
 const UA = process.env.KIRYUU_UA || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36'
-/** Opsional: cookie `cf_clearance=...` hasil browser (harus sepasang dengan KIRYUU_UA) bila situs menampilkan tantangan Cloudflare. */
 const COOKIE = process.env.KIRYUU_COOKIE || ''
 const TIMEOUT_MS = 8000
 const NONCE_TTL_MS = 30 * 60_000
@@ -66,7 +64,6 @@ async function http(path: string, o: { method?: 'GET' | 'POST'; body?: string | 
   return body
 }
 
-// ---- util parsing ----
 const abs = (href?: string | null): string => {
   if (!href) return ''
   const h = decode(href).trim()
@@ -115,7 +112,6 @@ function statusOf(s: unknown): SeriesStatus | null {
   return null
 }
 
-/** `/manga/<slug>/` -> slug; `/manga/<slug>/<chapter>/` -> { slug, chapter }. */
 function route(href: string): { slug: string; chapter: string | null } | null {
   let u: URL
   try {
@@ -131,7 +127,6 @@ function route(href: string): { slug: string; chapter: string | null } | null {
   return null
 }
 
-/** `chapter-179.6.425255` -> "179.6", `chapter-0.147843` -> "0", `chapter-12` -> "12". */
 function numberFromSlug(chapter: string): string {
   const m = chapter.match(/^chapter-(\d+(?:[.-]\d+)?)\.\d{3,}$/i) ?? chapter.match(/^chapter-(\d+(?:[.-]\d+)?)$/i)
   return (m?.[1] ?? chapter.replace(/^chapter-?/i, '')).replace('-', '.')
@@ -148,7 +143,6 @@ interface Card {
   latestLabel: string | null
 }
 
-/** Kartu seri dari HTML apa pun: kumpulkan anchor `/manga/<slug>/` (judul + cover) dan anchor chapter (chapter terbaru). */
 function parseCards(html: string): Card[] {
   const cards = new Map<string, Card>()
   const get = (slug: string): Card => {
@@ -204,7 +198,6 @@ function toSummary(c: Card): SeriesSummary {
   }
 }
 
-// ---- pencarian ----
 let nonce = { v: '', at: 0 }
 async function getNonce(force = false): Promise<string> {
   if (!force && nonce.v && Date.now() - nonce.at < NONCE_TTL_MS) return nonce.v
@@ -232,16 +225,14 @@ async function searchAjax(q: string): Promise<SeriesSummary[]> {
     html = await run(false)
   } catch (e) {
     if (e instanceof NotFoundError || (e instanceof UpstreamError && e.upstreamStatus !== 403 && e.upstreamStatus !== 400)) throw e
-    html = await run(true) // nonce kedaluwarsa
+    html = await run(true)
   }
   return parseCards(html).map(toSummary)
 }
 
-/** Pencarian WordPress bawaan (SearchAction di JSON-LD situs): dirender server, berbeda dari /advanced-search/ yang dimuat JS. */
 async function searchPage(q: string, page: number): Promise<SeriesSummary[]> {
   const html = await http(`${page > 1 ? `/page/${page}` : ''}/?${new URLSearchParams({ s: q })}`)
   const tokens = q.toLowerCase().split(/\s+/).filter(Boolean)
-  // Halaman ini juga memuat widget (populer/rekomendasi): buang yang tidak cocok dengan kata kunci.
   return parseCards(html)
     .filter(c => tokens.every(t => c.title.toLowerCase().includes(t) || c.slug.includes(t)))
     .map(toSummary)
@@ -249,16 +240,9 @@ async function searchPage(q: string, page: number): Promise<SeriesSummary[]> {
 
 const dedupe = (list: SeriesSummary[]) => [...new Map(list.map(s => [s.id, s])).values()]
 
-// ---- katalog /advanced-search/ (endpoint yang dipakai halaman Advanced Search situs) ----
-// Halaman itu dimuat JS: nonce diambil dari `admin-ajax.php?action=get_nonce&type=search_form` (input `search_nonce`),
-// lalu hasil (kartu seri, satu halaman per request) diminta lewat POST FormData ke `admin-ajax.php?action=advanced_search`.
-// Pencarian modal (`action=search`) hanya memuat segelintir hasil; endpoint ini memuat daftar penuh + paginasi + filter.
 const ORDERBY = { latest: 'updated', popular: 'popular', rating: 'rating', az: 'title' } as const
-/** Tipe di filter situs (`searchTerms.type`). */
 const SITE_TYPES = ['comic', 'indonesian', 'manga', 'mangatoon', 'manhua', 'manhwa', 'novel']
-/** Status unified -> slug status situs (`searchTerms.status`: cancelled, completed, on-hiatus, ongoing, unknown). */
 const SITE_STATUS: Record<string, string> = { ongoing: 'ongoing', completed: 'completed', hiatus: 'on-hiatus', cancelled: 'cancelled', unknown: 'unknown' }
-/** Berapa halaman upstream digabung untuk satu halaman API (agar hasil pencarian banyak). */
 const ADV_PAGES = 2
 
 interface AdvQuery {
@@ -291,7 +275,6 @@ async function getSearchNonce(force = false): Promise<string> {
   return searchNonceP
 }
 
-/** Satu halaman katalog advanced-search -> kartu seri. Nonce kedaluwarsa (403/400 atau balasan `0`/`-1`) diperbarui sekali. */
 async function advanced(q: AdvQuery): Promise<SeriesSummary[]> {
   const run = async (force: boolean) => {
     const f = new FormData()
@@ -330,10 +313,8 @@ async function advanced(q: AdvQuery): Promise<SeriesSummary[]> {
 const ok = <T>(r: PromiseSettledResult<T[]>): T[] => (r.status === 'fulfilled' ? r.value : [])
 
 async function search(q: string, page: number, limit: number): Promise<SeriesSummary[]> {
-  // Satu halaman API = ADV_PAGES halaman upstream berurutan (tanpa tumpang-tindih antar halaman API).
   const first = (page - 1) * ADV_PAGES + 1
   const adv = Array.from({ length: ADV_PAGES }, (_, i) => advanced({ query: q, page: first + i, orderby: 'popular' }))
-  // Hasil modal (paling relevan) didahulukan, lalu katalog, lalu pencarian WordPress sebagai cadangan.
   const jobs = [...(page === 1 ? [searchAjax(q)] : []), ...adv, searchPage(q, page)]
   const res = await Promise.allSettled(jobs)
   const rows = dedupe(res.flatMap(ok))
@@ -341,12 +322,10 @@ async function search(q: string, page: number, limit: number): Promise<SeriesSum
     const failed = res.find((r): r is PromiseRejectedResult => r.status === 'rejected')
     if (failed && res.every(r => r.status === 'rejected')) throw failed.reason
   }
-  // Ukuran halaman ditentukan upstream (seperti Lumos); `limit` hanya batas bawah agar tidak memotong hasil.
   return rows.slice(0, Math.max(limit, ADV_PAGES * 30 + 10))
 }
 
 async function latest(page: number, limit: number): Promise<SeriesSummary[]> {
-  // /advanced-search/ dimuat JS (HTML-nya kosong); halaman > 1 diambil dari katalog `orderby=updated`.
   if (page > 1) return advanced({ page, orderby: ORDERBY.latest })
   let cards: Card[] = []
   try {
@@ -354,14 +333,11 @@ async function latest(page: number, limit: number): Promise<SeriesSummary[]> {
   } catch (e) {
     if (e instanceof NotFoundError) throw e
   }
-  // Beranda memuat beberapa bagian; kartu "update terbaru" adalah yang punya link chapter.
   const updated = cards.filter(c => c.latestLabel)
   const rows = (updated.length ? updated : cards).map(toSummary).slice(0, limit)
   return rows.length ? rows : advanced({ page: 1, orderby: ORDERBY.latest })
 }
 
-// ---- genre & katalog berfilter ----
-/** Genre situs (`var searchTerms` di /advanced-search/): slug unified -> slug & nama situs. Di-memo 1 jam. */
 const siteGenres = memo(async () => {
   const html = await http('/advanced-search/')
   const raw = html.match(/var\s+searchTerms\s*=\s*(\{[\s\S]*?\})\s*;/)?.[1]
@@ -384,12 +360,11 @@ const siteGenres = memo(async () => {
   return map
 }, 3_600_000, 1)
 
-/** Katalog native: filter genre / tipe / status + sortir (halaman 1:1 dengan halaman upstream). */
 async function browse(o: BrowseOptions): Promise<SeriesSummary[]> {
   let genre: { slug: string; name: string } | undefined
   if (o.genre) {
     genre = (await siteGenres('').catch(() => undefined))?.get(o.genre)
-    if (!genre) return [] // genre ini tidak dikenal Kiryuu
+    if (!genre) return []
   }
   const type = o.type && SITE_TYPES.includes(o.type) ? o.type : ''
   const status = o.status ? SITE_STATUS[o.status] : undefined
@@ -405,8 +380,6 @@ async function browse(o: BrowseOptions): Promise<SeriesSummary[]> {
   return rows.map(r => ({ ...r, type: type || r.type, status: statusOf(o.status) ?? r.status, genres: genre ? [genre.name] : r.genres }))
 }
 
-// ---- detail ----
-/** Teks halaman jadi baris-baris (tiap elemen = baris) untuk membaca pasangan label/nilai & sinopsis tanpa bergantung class. */
 function toLines(html: string): string[] {
   const body = html
     .replace(/<(script|style|svg|noscript|head)\b[\s\S]*?<\/\1>/gi, ' ')
@@ -510,12 +483,10 @@ async function detail(slug: string): Promise<SeriesDetail> {
   }
 }
 
-// ---- chapter ----
 const PAGE_BAD = /googleusercontent|blogger\.com|gravatar|\/avatar|\/logos?[-_./]|banner|favicon|emoji|\/ads?\/|pixel|spacer|\/loading|placeholder|\.svg(?:[?#]|$)/i
 const dirOf = (u: string) => u.split(/[?#]/)[0].replace(/\/[^/]*$/, '')
 const IMG_ATTRS = ['data-src', 'data-lazy-src', 'data-original', 'data-url', 'data-cfsrc', 'src']
 
-/** Banner iklan = `<a href="situs-luar"><img></a>`. Dibuang sebelum mencari gambar halaman supaya tidak ikut terhitung. */
 function stripAds(html: string): string {
   const host = new URL(BASE).hostname.replace(/^www\./, '')
   return html.replace(/<a\b[^>]*>\s*<img\b[^>]*>\s*<\/a>/gi, m => {
@@ -527,7 +498,6 @@ function stripAds(html: string): string {
   })
 }
 
-/** Gambar halaman asli ada di dalam `<section data-image-data>`; iklan header/banner berada di luarnya. */
 function readerImages(html: string): string[] {
   const start = html.search(/<section\b[^>]*\bdata-image-data\b[^>]*>/i)
   if (start < 0) return []
@@ -542,13 +512,11 @@ function tagImages(html: string, inReader = false): string[] {
     if (/kiryuu/i.test(attr(tag, 'alt') ?? '')) continue
     const srcset = attr(tag, 'srcset')?.split(',').map(x => x.trim().split(/\s+/)[0])
     const u = [...IMG_ATTRS.map(n => attr(tag, n)), srcset?.[0]].map(abs).find(x => x && !PAGE_BAD.test(x) && (IMG_EXT.test(x) || /\/(?:kuma|uploads?|images?|cdn|storage|chapter)/i.test(x)))
-    // GIF hampir selalu banner iklan; halaman komik bertipe jpg/png/webp/avif.
     if (u && (inReader || !/\.gif(?:[?#]|$)/i.test(u))) out.push(u)
   }
   return out
 }
 
-/** URL gambar yang ditanam di script/JSON (reader berbasis JS atau lazy-load penuh). */
 function scriptImages(html: string): string[] {
   const out: string[] = []
   for (const m of html.matchAll(/https?:(?:\\?\/){2}[^"'\s<>\\]+(?:\\\/[^"'\s<>\\]+)*\.(?:jpe?g|png|webp|avif|gif)/gi)) {
@@ -558,7 +526,6 @@ function scriptImages(html: string): string[] {
   return out
 }
 
-/** Halaman komik = gambar terbanyak yang berbagi satu folder (kuma/<seri>/chapter-xx/N.jpg); gambar lain (rekomendasi, iklan, logo) terbuang. */
 function mainGroup(list: string[]): string[] {
   const uniq = [...new Set(list)]
   const groups = new Map<string, string[]>()
@@ -592,7 +559,6 @@ function pageImages(raw: string): string[] {
 const MAX_PAGES = 200
 const BATCH = 8
 
-/** Pola URL halaman dari og:image / JSON-LD (mis. `https://cdn.kiryuu.io/K/<seri>/140/1.jpg`); HTML mentah hanya memuat halaman 1, sisanya dirender JS. */
 function pagePattern(html: string): ((n: number) => string) | null {
   const meta = html.match(/<meta\b[^>]*property=["']og:image["'][^>]*>/i)?.[0]
   const u = abs(meta && attr(meta, 'content')) || abs(html.match(/"thumbnailUrl"\s*:\s*"([^"]+)"/)?.[1]?.replace(/\\\//g, '/'))
@@ -616,7 +582,6 @@ async function imageExists(url: string): Promise<boolean> {
   return false
 }
 
-/** Tebak halaman 1..N dengan memeriksa file berurutan sampai ada yang tidak ada. */
 async function probePages(at: (n: number) => string): Promise<string[]> {
   const out: string[] = []
   const deadline = Date.now() + 9000

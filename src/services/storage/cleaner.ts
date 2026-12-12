@@ -188,11 +188,6 @@ export class StorageCleaner {
     return 'ruang dipakai ulang (VACUUM)'
   }
 
-  /**
-   * Bangun ulang indeks yang membengkak (VACUUM biasa hanya memakai ulang ruang di dalam indeks, tidak mengecilkannya).
-   * Satu indeks per transaksi, dari yang terkecil, dan hanya bila sisa kapasitas cukup untuk salinan baru
-   * (REINDEX membuat salinan dulu baru membuang yang lama), jadi tidak pernah mendorong database melewati batas.
-   */
   private async reindex(c: PoolClient): Promise<{ rows: number; detail?: string }> {
     const list = await c.query<{ name: string; bytes: string }>(
       `SELECT format('%I.%I', n.nspname, i.relname) AS name, pg_relation_size(i.oid)::bigint AS bytes

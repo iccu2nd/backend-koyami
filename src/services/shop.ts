@@ -13,13 +13,9 @@ export interface ShopItem {
   kind: ItemKind
   name: string
   description: string
-  /** harga dalam Coins yang harus dibayar (sudah didiskon bila Premium aktif) */
   price: number
-  /** harga normal; hanya ada bila `price` didiskon */
   listPrice?: number
-  /** premium: { days }, frame/theme: { id } */
   payload: Record<string, unknown>
-  /** frame/theme yang sudah dimiliki (premium selalu false: boleh dibeli berulang) */
   owned: boolean
 }
 
@@ -38,16 +34,13 @@ export interface Purchase {
 }
 
 export interface BuyResult {
-  /** true = permintaan yang sama (requestId) sudah diproses sebelumnya; tidak ditagih lagi */
   duplicate: boolean
   balance: number
   item: ShopItem
 }
 
-/** Kunci kepemilikan di users.owned_styles; null untuk item yang bisa dibeli berulang. */
 export const ownedKey = (kind: string, payload: Record<string, unknown>): string | null => (kind === 'frame' || kind === 'theme' || kind === 'card' ? `${kind}:${String(payload.id ?? '')}` : null)
 
-/** Periksa kecocokan jenis & payload item (dipakai saat owner menyimpan item dan saat pembelian). Mengembalikan payload yang sudah dibersihkan. */
 export function checkPayload(kind: string, payload: unknown): Record<string, unknown> {
   const p = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>
   if (kind === 'premium') {
@@ -70,7 +63,6 @@ export function checkPayload(kind: string, payload: unknown): Record<string, unk
   throw new ValidationError(`kind harus salah satu dari ${ITEM_KINDS.join(', ')}`)
 }
 
-/** Premium aktif: frame, tema & kartu lebih murah. `listPrice` = harga normal. */
 const withDiscount = (it: ShopItem, prem: boolean): ShopItem => (prem && discountable(it.kind) ? { ...it, price: premiumPrice(it.price), listPrice: it.price } : it)
 
 const toItem = (r: Record<string, unknown>, owned: string[]): ShopItem => {
@@ -90,7 +82,6 @@ const toItem = (r: Record<string, unknown>, owned: string[]): ShopItem => {
 export class ShopService {
   constructor(private readonly pool: Pool) {}
 
-  /** Katalog aktif + saldo & status kepemilikan (bila `userId` ada). */
   async list(userId: number | null): Promise<{ coins: number | null; items: ShopItem[] }> {
     const [items, me] = await Promise.all([
       this.pool.query('SELECT id, kind, name, description, price, payload FROM shop_items WHERE active ORDER BY sort, id'),
@@ -100,10 +91,6 @@ export class ShopService {
     return { coins: me.rows[0] ? Number(me.rows[0].coins) : null, items: items.rows.map(r => withDiscount(toItem(r, owned), me.rows[0]?.prem === true)) }
   }
 
-  /**
-   * Beli item dengan Coins. Satu transaksi database: kunci akun -> cek item/kepemilikan -> potong saldo -> terapkan efek -> catat riwayat.
-   * Gagal di langkah mana pun = tidak ada yang berubah. `requestId` (opsional, dari app) membuat tap ganda / retry tidak menagih dua kali.
-   */
   async buy(userId: number, itemId: unknown, requestId?: unknown): Promise<BuyResult> {
     if (typeof itemId !== 'string' || !ITEM_ID_RE.test(itemId)) throw new ValidationError('itemId tidak valid')
     if (requestId !== undefined && requestId !== null && (typeof requestId !== 'string' || !REQUEST_ID_RE.test(requestId))) throw new ValidationError('requestId tidak valid (8–64 karakter: huruf, angka, _ atau -)')
@@ -128,7 +115,7 @@ export class ShopService {
       try {
         payload = checkPayload(item.kind, item.payload)
       } catch {
-        throw new AppError(500, 'ITEM_INVALID', 'Item ini sedang bermasalah, coba lagi nanti') // katalog rusak: jangan menagih
+        throw new AppError(500, 'ITEM_INVALID', 'Item ini sedang bermasalah, coba lagi nanti')
       }
 
       const posted = await postCoins(c, userId, -item.price, 'purchase', reqId, `Beli ${item.name}`)
@@ -149,14 +136,11 @@ export class ShopService {
     return rows.map((r: Record<string, unknown>) => ({ id: Number(r.id), itemId: String(r.item_id), name: String(r.item_name), kind: String(r.kind), price: Number(r.price), at: new Date(r.created_at as string).getTime() }))
   }
 
-  // ------------------------------------------------------------------ owner
-
   async adminList(): Promise<AdminShopItem[]> {
     const { rows } = await this.pool.query('SELECT id, kind, name, description, price, payload, active, sort FROM shop_items ORDER BY sort, id')
     return rows.map((r: Record<string, unknown>) => ({ ...toItem(r, []), active: r.active === true, sort: Number(r.sort) }))
   }
 
-  /** Buat/ubah item (upsert berdasarkan id). */
   async adminUpsert(id: string, b: { kind: string; name: string; description?: string; price: number; payload: unknown; active?: boolean; sort?: number }): Promise<AdminShopItem> {
     if (!ITEM_ID_RE.test(id)) throw new ValidationError('id item: 2–40 karakter, huruf kecil/angka/_')
     const name = String(b.name ?? '').trim()
@@ -173,7 +157,6 @@ export class ShopService {
     return { ...toItem(rows[0], []), active: rows[0].active === true, sort: Number(rows[0].sort) }
   }
 
-  /** Nonaktifkan item (tidak dihapus supaya riwayat pembelian tetap utuh). */
   async adminDeactivate(id: string): Promise<boolean> {
     const { rowCount } = await this.pool.query('UPDATE shop_items SET active = false WHERE id = $1', [id])
     return (rowCount ?? 0) > 0

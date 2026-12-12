@@ -58,7 +58,7 @@ export const xpRoutes: FastifyPluginAsync<{ auth: AuthService; xp: XpService }> 
       config: { rateLimit: { max: 60, timeWindow: '1 minute' } }
     },
     async (req, reply) => {
-      const me = await auth.me(req.headers.authorization).catch(() => null) // login opsional
+      const me = await auth.me(req.headers.authorization).catch(() => null)
       const { limit = 50, scope = 'season' } = req.query as { limit?: number; scope?: 'season' | 'all' }
       void reply.header('cache-control', 'private, no-store')
       return { data: await xp.leaderboard(me ? me.id : null, limit, Date.now(), scope) }

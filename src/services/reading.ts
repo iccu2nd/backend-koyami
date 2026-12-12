@@ -2,9 +2,7 @@ import type { Pool } from 'pg'
 import { parseId } from '../core/util.js'
 import { ValidationError } from '../core/errors.js'
 
-/** Maksimal seri yang disimpan per pengguna (yang terlama dibuang): mencegah tabel dibanjiri. */
 export const MAX_READING = 200
-// eslint-disable-next-line no-control-regex
 const CTRL = /[\u0000-\u001f\u007f]/g
 const clean = (v: unknown, max: number) => [...String(v ?? '').replace(CTRL, '').replace(/\s+/g, ' ').trim()].slice(0, max).join('')
 const clampLimit = (n: number) => Math.min(Math.max(Math.floor(n) || 30, 1), 50)
@@ -12,21 +10,17 @@ const clampLimit = (n: number) => Math.min(Math.max(Math.floor(n) || 30, 1), 50)
 interface ReadingItem {
   seriesId: string
   title: string
-  /** cover diambil dari katalog server (bukan dari kiriman pengguna); '' bila seri belum ada di katalog */
   cover: string
   provider: string
   chapterId: string
   chapterNumber: string
   chaptersRead: number
-  /** kapan terakhir dibaca (epoch ms, jam server) */
   readAt: number
 }
 
-/** Progres baca per pengguna: satu baris per seri berisi chapter terakhir dibaca. Tampil di profil publik. */
 export class ReadingService {
   constructor(private readonly pool: Pool) {}
 
-  /** Simpan/timpa progres sebuah seri. Id divalidasi; chapter harus satu provider dengan seri-nya. */
   async report(userId: number, b: { seriesId?: unknown; chapterId?: unknown; chapterNumber?: unknown; chaptersRead?: unknown; title?: unknown }): Promise<void> {
     const series = String(b.seriesId ?? '')
     const chapter = String(b.chapterId ?? '')
@@ -66,7 +60,6 @@ export class ReadingService {
     )
     return { items: rows.map((r: any) => ({ seriesId: String(r.series_id), title: String(r.title), cover: String(r.cover), provider: String(r.provider) })) }
   }
-  /** Daftar baca seorang pengguna, terbaru dulu; lanjut dengan `before` = `readAt` item terakhir yang sudah dimuat. */
   async list(userId: number, limit = 30, before?: number, own = false): Promise<{ hasMore: boolean; items: ReadingItem[] }> {
     const n = clampLimit(limit)
     const { rows } = await this.pool.query(

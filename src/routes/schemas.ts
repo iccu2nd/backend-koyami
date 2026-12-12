@@ -95,7 +95,6 @@ export const R = {
   chapter: { 200: envelope(chapterContent, itemMeta) }
 }
 
-// ---- query/params ----
 const provider = { type: 'string', enum: [...PROVIDER_KEYS], description: 'Batasi ke satu provider (default: semua + fallback otomatis)' } as const
 const page = { type: 'integer', minimum: 1, maximum: 500, default: 1 } as const
 const limit = { type: 'integer', minimum: 1, maximum: 50, default: 20, description: 'Per provider (lumos/latest memakai ukuran halaman upstream)' } as const

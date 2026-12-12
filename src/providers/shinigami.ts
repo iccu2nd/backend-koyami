@@ -3,12 +3,10 @@ import { cid, compact, isoDate, numOrNull, pathSegment, request, retry, sid } fr
 import type { ChapterContent, ProviderAdapter, SeriesDetail, SeriesStatus, SeriesSummary } from '../core/types.js'
 
 const KEY = 'shinigami'
-// Domain situs & API Shinigami (ubah di sini bila pindah lagi).
 const BASE = 'https://s1.shinigami.mx'
 const API = 'https://api.shinigami.io'
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36'
 const HEADERS = { 'user-agent': UA, origin: BASE, referer: `${BASE}/`, accept: 'application/json' }
-// Entri pengumuman milik situs, bukan komik.
 const HIDDEN_TITLES = new Set(['shinigami news'])
 const FORMATS = new Set(['manga', 'manhwa', 'manhua'])
 
@@ -48,7 +46,6 @@ function toSummary(m: Raw): SeriesSummary | null {
 async function list(q: string, page: number, size: number, type?: string, all = false): Promise<SeriesSummary[]> {
   const qs = new URLSearchParams({ page: String(page), page_size: String(size), sort: 'latest', sort_order: 'desc' })
   if (q) qs.set('q', q)
-  // Tanpa kata kunci = "terbaru": hanya seri yang baru update, seperti halaman utama situs (`all` = seluruh katalog, untuk crawler).
   else if (!all) qs.set('is_update', 'true')
   if (type && FORMATS.has(type.toLowerCase())) qs.set('format', type.toLowerCase())
   const res = await api(`/v1/manga/list?${qs}`)
@@ -104,7 +101,6 @@ export function createShinigami(): ProviderAdapter {
     name: 'Shinigami',
     baseUrl: BASE,
 
-    // Judul pencarian diminta lebih banyak per halaman (min. 30) supaya hasil tidak sedikit.
     search: (q, { page, limit }) => list(q, page, Math.min(50, Math.max(limit, 30))),
     catalog: ({ page, size }) => list('', page, size, undefined, true),
     latest: ({ page, limit, type }) => list('', page, limit, type),

@@ -5,7 +5,6 @@ import { envelope } from './schemas.js'
 
 const publicCache = (seconds: number) => ({ 'cache-control': `public, max-age=${seconds}` })
 
-/** Perbandingan token waktu-konstan. Token kosong di konfigurasi = admin nonaktif = selalu false. */
 export function tokenMatches(given: unknown, expected: string): boolean {
   if (typeof given !== 'string' || !expected) return false
   const a = Buffer.from(given)

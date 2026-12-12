@@ -121,12 +121,10 @@ export class TelegramBot {
     setTimeout(() => void this.tick(), 60_000)
   }
 
-  /** Secret header webhook, diturunkan dari token (tanpa env tambahan). */
   get webhookSecret() {
     return createHash('sha256').update(`koyami-tg:${this.cfg.token}`).digest('hex').slice(0, 48)
   }
 
-  /** Mode serverless: pasang webhook ke url publik (dilewati bila sudah sama). */
   async ensureWebhook(url: string) {
     const info = await this.api('getWebhookInfo')
     if (info.ok && info.result?.url === url) return
@@ -135,7 +133,6 @@ export class TelegramBot {
     this.d.log.info({ url }, 'telegram webhook dipasang')
   }
 
-  /** Dipanggil route webhook (serverless): proses satu update sampai selesai. */
   async handleUpdate(u: any) {
     await this.handle(u).catch(e => this.d.log.warn({ err: (e as Error).message }, 'telegram handle'))
   }

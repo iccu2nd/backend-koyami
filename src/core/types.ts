@@ -51,7 +51,6 @@ export interface ChapterContent {
 
 export type SortKey = 'latest' | 'popular' | 'rating' | 'az'
 
-/** Filter katalog (genre / format / status) + sortir. `genre` = slug unified. */
 export interface BrowseOptions {
   page: number
   sort: SortKey
@@ -67,7 +66,6 @@ interface ListOptions {
   type?: string
 }
 
-/** Kontrak yang wajib dipenuhi tiap provider. `ref` = id asli milik provider. */
 export interface ProviderAdapter {
   readonly key: ProviderKey
   readonly name: string
@@ -76,11 +74,8 @@ export interface ProviderAdapter {
   latest(o: ListOptions): Promise<SeriesSummary[]>
   detail(ref: string): Promise<SeriesDetail>
   chapter(ref: string): Promise<ChapterContent>
-  /** Opsional: katalog native dengan filter genre/format/status + sortir (saat ini Lumos). */
   browse?(o: BrowseOptions): Promise<SeriesSummary[]>
-  /** Opsional: halaman katalog LENGKAP (bukan hanya yang baru update) untuk crawler; kosong = habis. */
   catalog?(o: { page: number; size: number }): Promise<SeriesSummary[]>
-  /** Opsional: nama genre milik provider (diambil langsung dari situs). */
   listGenres?(): Promise<string[]>
   imageHeaders(): Record<string, string>
 }
@@ -107,25 +102,19 @@ export interface BrowseFilters extends GenreFilters {
   genres: string[]
 }
 
-/** Akses persistensi (PostgreSQL). Diinjeksi ke service agar mudah diuji. */
 export interface Store {
   syncProviders(list: { key: string; name: string; baseUrl: string }[]): Promise<void>
   saveSummaries(items: SeriesSummary[]): Promise<void>
   saveDetail(d: SeriesDetail, opts?: { chapters?: boolean }): Promise<void>
-  /** Dipanggil setelah saveDetail bila ada chapter yang BARU masuk ke seri yang sudah punya chapter (bukan impor pertama). */
   onNewChapters?(fn: (series: { id: string; title: string }, chapters: ChapterSummary[]) => Promise<void> | void): void
-  /** Detail lengkap (dengan chapter) dari data tersimpan; null jika belum pernah diambil / belum ada chapter. */
   detailLocal(provider: ProviderKey, ref: string): Promise<SeriesDetail | null>
   findSeries(provider: ProviderKey, ref: string): Promise<{ title: string; normTitle: string } | null>
   siblings(normTitle: string, exclude: ProviderKey): Promise<{ provider: ProviderKey; ref: string }[]>
   findChapter(provider: ProviderKey, ref: string): Promise<{ seriesRef: string; number: string } | null>
-  /** Gambar chapter yang sudah terverifikasi bisa dimuat (hasil perbaikan admin). */
   chapterLocal(provider: ProviderKey, ref: string): Promise<ChapterContent | null>
   saveChapterImages(provider: ProviderKey, ref: string, c: ChapterContent, source: ProviderKey): Promise<void>
-  /** Laporan chapter rusak (chapter_health). */
   reportBrokenChapter(provider: string, ref: string, seriesProvider: string, seriesRef: string): Promise<void>
   clearBrokenChapter(provider: string, ref: string): Promise<void>
-  /** ID seri ("provider:ref") yang semua chapternya dilaporkan rusak. */
   brokenSeries(): Promise<string[]>
   searchLocal(q: string, p: DbPage): Promise<SeriesSummary[]>
   latestLocal(p: DbPage): Promise<SeriesSummary[]>

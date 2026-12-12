@@ -4,7 +4,6 @@ import type { NotificationService, ReadKind } from '../services/notifications.js
 
 const limit = (max: number) => ({ rateLimit: { max, timeWindow: '1 minute' } })
 
-/** Notifikasi akun (wajib login). Pengumuman admin (tab Informasi) memakai GET /announcements. */
 export const notificationRoutes: FastifyPluginAsync<{ auth: AuthService; notifications: NotificationService }> = async (app, { auth, notifications }) => {
   app.get(
     '/notifications',

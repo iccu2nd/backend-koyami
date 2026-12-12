@@ -1,8 +1,3 @@
-/**
- * Uji integrasi PgStore + migration terhadap PostgreSQL asli.
- *   TEST_DATABASE_URL=postgres://user:pass@localhost:5432/scraper_test npm test
- * Nama database WAJIB berakhiran "_test" (schema public akan di-reset).
- */
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import { createPool, migrate } from '../src/db/pool.js'
@@ -44,7 +39,7 @@ describe('PgStore', { skip }, () => {
 
   it('saveSummaries: upsert batch, dedupe & genre link', async () => {
     await store.saveSummaries([a, b, c, a])
-    await store.saveSummaries([{ ...a, cover: '', latestChapter: null }]) // tidak boleh menimpa dengan kosong
+    await store.saveSummaries([{ ...a, cover: '', latestChapter: null }])
     const [hit] = await store.searchLocal('solo leveling', { limit: 10, offset: 0 })
     assert.equal(hit.id, 'shinigami:uuid-1')
     assert.equal(hit.cover, 'c.jpg')

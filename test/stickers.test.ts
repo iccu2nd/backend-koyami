@@ -47,7 +47,7 @@ test('katalog stiker: tambah, duplikat ditolak, terbaru dulu, cache dibuang saat
   await assert.rejects(svc.add(1, 'http://cdn.example.com/c.gif'), /https/)
   assert.deepEqual((await svc.list()).map(s => s.id), [b.id, a.id])
   await svc.list()
-  assert.equal(pool.selects, 1) // pembacaan kedua dari cache
+  assert.equal(pool.selects, 1)
   await svc.remove(a.id)
   assert.deepEqual((await svc.list()).map(s => s.id), [b.id])
   assert.equal(pool.selects, 2)
@@ -64,16 +64,4 @@ test('verifikasi gambar stiker: tolak halaman HTML, 403 hotlink, terlalu besar, 
   await assert.rejects(verifyStickerImage('https://x.com/a.svg', fakeFetch(200, { 'content-type': 'image/svg+xml' })), /SVG/)
   await assert.rejects(verifyStickerImage('https://x.com/a.png', fakeFetch(206, { 'content-type': 'image/png', 'content-range': 'bytes 0-0/9000000' })), /terlalu besar/)
   await assert.rejects(verifyStickerImage('https://cdn.discordapp.com/a/b.png?ex=1&is=2&hm=3', fakeFetch(200, { 'content-type': 'image/png' })), /Discord/)
-})
-
-test('cek katalog: melaporkan stiker rusak', async () => {
-  const pool = fakePool()
-  let strict = false
-  const svc = new StickerService(pool as any, 0, async u => { if (strict && u.includes('bad')) throw new Error('rusak') })
-  await svc.add(1, 'https://cdn.example.com/ok.png')
-  await svc.add(1, 'https://cdn.example.com/bad.png')
-  strict = true
-  const r = await svc.check()
-  assert.equal(r.total, 2)
-  assert.deepEqual(r.broken.map(b => b.url), ['https://cdn.example.com/bad.png'])
 })

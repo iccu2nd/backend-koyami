@@ -7,7 +7,6 @@ const DAY = 86_400_000
 
 interface U { coins: number; premium: boolean; premiumUntil: number; owned: string[] }
 
-/** Basis data palsu yang meniru pernyataan SQL yang dipakai Coins & Shop (termasuk BEGIN/ROLLBACK dan indeks unik ledger). */
 function fakeDb(users: Record<number, Partial<U>>) {
   const state = {
     users: new Map<number, U>(Object.entries(users).map(([id, u]) => [Number(id), { coins: 0, premium: false, premiumUntil: 0, owned: [], ...u }])),
@@ -45,7 +44,7 @@ function fakeDb(users: Record<number, Partial<U>>) {
       }
       if (/INSERT INTO coin_transactions/.test(sql)) {
         const [user, delta, balance, kind, ref, note] = p
-        if (ref !== null && state.ledger.some(l => l.user === user && l.kind === kind && l.ref === ref)) return { rows: [] } // indeks unik
+        if (ref !== null && state.ledger.some(l => l.user === user && l.kind === kind && l.ref === ref)) return { rows: [] }
         state.ledger.push({ user, delta, balance, kind, ref, note })
         return { rows: [{ id: state.ledger.length }] }
       }
@@ -73,7 +72,7 @@ test('beli Premium: saldo dipotong, masa Premium menumpuk, riwayat tercatat', as
   const first = db.state.users.get(1)!.premiumUntil
   assert.ok(first > Date.now() + 6.9 * DAY)
   await shop.buy(1, 'premium_7d')
-  assert.ok(db.state.users.get(1)!.premiumUntil > first + 6.9 * DAY) // menumpuk, bukan menimpa
+  assert.ok(db.state.users.get(1)!.premiumUntil > first + 6.9 * DAY)
   assert.equal(db.state.users.get(1)!.coins, 100)
   assert.equal(db.state.purchases.length, 2)
   assert.deepEqual(db.state.ledger.map(l => l.delta), [-150, -150])
@@ -93,7 +92,7 @@ test('frame: dimiliki permanen, beli lagi = 409; Premium permanen tidak bisa bel
   await shop.buy(1, 'frame_gold')
   assert.deepEqual(db.state.users.get(1)!.owned, ['frame:gold'])
   await assert.rejects(shop.buy(1, 'frame_gold'), (e: any) => e.status === 409)
-  assert.equal(db.state.users.get(1)!.coins, 700) // tidak ditagih lagi
+  assert.equal(db.state.users.get(1)!.coins, 700)
   await assert.rejects(shop.buy(2, 'premium_7d'), (e: any) => e.status === 409)
   assert.equal(db.state.users.get(2)!.coins, 1000)
 })
@@ -122,9 +121,9 @@ test('input & katalog rusak ditolak sebelum menagih', async () => {
 test('validasi payload item & kunci kepemilikan', () => {
   assert.deepEqual(checkPayload('premium', { days: 30 }), { days: 30 })
   assert.throws(() => checkPayload('premium', { days: 0 }), /payload.days/)
-  assert.throws(() => checkPayload('frame', { id: 'champ1' }), /payload.id/) // frame juara tidak dijual
-  for (const id of ['sakura', 'momiji', 'kitsune', 'angel', 'coral']) assert.deepEqual(checkPayload('frame', { id }), { id }) // frame bergambar
-  for (const id of ['awan', 'sakura', 'kitsune', 'surga', 'laut']) assert.deepEqual(checkPayload('card', { id }), { id }) // kartu profil
+  assert.throws(() => checkPayload('frame', { id: 'champ1' }), /payload.id/)
+  for (const id of ['sakura', 'momiji', 'kitsune', 'angel', 'coral']) assert.deepEqual(checkPayload('frame', { id }), { id })
+  for (const id of ['awan', 'sakura', 'kitsune', 'surga', 'laut']) assert.deepEqual(checkPayload('card', { id }), { id })
   assert.throws(() => checkPayload('card', { id: 'angel' }), /payload.id/)
   assert.throws(() => checkPayload('theme', {}), /payload.id/)
   assert.throws(() => checkPayload('xp', {}), /kind harus/)
@@ -137,7 +136,7 @@ test('admin: atur saldo / tambah-kurangi, tidak boleh minus', async () => {
   const svc = new CoinService(db.pool)
   assert.equal(await svc.adminAdjust(1, { delta: 50 }, 'kompensasi'), 150)
   assert.equal(await svc.adminAdjust(1, { balance: 20 }), 20)
-  assert.equal(await svc.adminAdjust(1, { balance: 20 }), 20) // tidak berubah = tidak ada catatan baru
+  assert.equal(await svc.adminAdjust(1, { balance: 20 }), 20)
   await assert.rejects(svc.adminAdjust(1, { delta: -21 }), /minus/)
   await assert.rejects(svc.adminAdjust(1, {}), /salah satu/)
   assert.deepEqual(db.state.ledger.map(l => [l.delta, l.balance, l.kind]), [[50, 150, 'admin'], [-130, 20, 'admin']])

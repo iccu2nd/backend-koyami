@@ -13,13 +13,9 @@ import type {
 const KEY = 'lumos'
 const BASES = ['https://03.lumosgg.com', 'https://02.lumosgg.com', 'https://lumoskomik.com']
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36'
-/** Timeout per percobaan mirror; harus jauh di bawah aggregateTimeoutMs (8s) supaya error asli tidak tertutup timeout. */
 const ATTEMPT_MS = 4000
-/** Jika mirror pertama belum menjawab segini lama, mirror berikutnya ikut dijalankan paralel (hedged). */
 const HEDGE_MS = 1500
-/** Mirror yang baru gagal dilewati sementara. */
 const COOLDOWN_MS = 20_000
-/** Total waktu satu operasi (di bawah aggregateTimeoutMs 8s / primaryTimeoutMs 12s). */
 const LIST_BUDGET_MS = 7000
 const PAGE_BUDGET_MS = 11000
 const STATUSES = ['ongoing', 'completed', 'hiatus']
@@ -61,8 +57,6 @@ const statusOf = (s: unknown): SeriesStatus | null => {
   return STATUSES.includes(v) ? (v as SeriesStatus) : null
 }
 
-
-/** Ringkas penyebab gagal untuk pesan error / diagnosa. */
 function why(e: unknown): string {
   if (e instanceof NotFoundError) return '404'
   const x = e as { name?: string; message?: string; cause?: { code?: string } }
@@ -71,10 +65,6 @@ function why(e: unknown): string {
   return x?.cause?.code ? `${x.message} (${x.cause.code})` : x?.message || 'error'
 }
 
-/**
- * Jalankan task berurutan tapi "hedged": task berikut dimulai setelah `staggerMs` ATAU segera setelah
- * task sebelumnya gagal. Hasil sukses pertama menang dan sisanya dibatalkan. Semua gagal -> reject dengan daftar error.
- */
 function hedge<T>(tasks: ((signal: AbortSignal) => Promise<T>)[], staggerMs: number, outer?: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const ctl = new AbortController()
@@ -105,7 +95,7 @@ function hedge<T>(tasks: ((signal: AbortSignal) => Promise<T>)[], staggerMs: num
           errors.push(e)
           failed++
           if (failed >= tasks.length) finish(() => reject(Object.assign(new Error('Semua percobaan gagal'), { errors })))
-          else if (started - failed <= 0) launch() // tidak ada yang masih jalan -> lanjut sekarang
+          else if (started - failed <= 0) launch()
         }
       )
     }
@@ -115,15 +105,12 @@ function hedge<T>(tasks: ((signal: AbortSignal) => Promise<T>)[], staggerMs: num
   })
 }
 
-/** Deteksi halaman tantangan Cloudflare / WAF yang dikembalikan sebagai 200. */
 const blocked = (body: string) => body.length < 6000 && /just a moment|cf-browser-verification|challenge-platform|attention required|enable javascript and cookies/i.test(body)
 
 export function createLumos(): ProviderAdapter {
   let site = BASES[0]
 
-  /** rute -> waktu (ms epoch) sampai boleh dicoba lagi */
   const cooling = new Map<string, number>()
-  /** rute yang terakhir berhasil (direct) -> dicoba duluan */
   let lastRoute = 'direct'
 
   interface Route {
@@ -133,9 +120,6 @@ export function createLumos(): ProviderAdapter {
     wrap: (target: string) => string
   }
 
-  /**
-   * Semua mirror. Urutan: yang terakhir berhasil dulu; yang sedang cooldown di belakang.
-   */
   function routes(): Route[] {
     const mirrors = [site, ...BASES.filter(b => b !== site)]
     const all: Route[] = mirrors.map((base): Route => ({ id: `direct|${base}`, base, via: 'direct', wrap: t => t }))
@@ -145,10 +129,6 @@ export function createLumos(): ProviderAdapter {
   }
   const label = (r: Route) => new URL(r.base).host
 
-  /**
-   * Ambil `path` lewat jalur tercepat yang berhasil (hedged). 404 di SEMUA jalur = NotFound;
-   * selain itu error berisi rincian per jalur supaya penyebab (403/timeout/dll) kelihatan.
-   */
   async function get<T>(path: string, kind: 'json' | 'html', read: (body: string) => T, outer?: AbortSignal): Promise<T> {
     const accept = kind === 'json' ? 'application/json, text/plain, */*' : 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
     const list = routes()
@@ -202,7 +182,6 @@ export function createLumos(): ProviderAdapter {
   const getHtml = (path: string, signal?: AbortSignal) => get(path, 'html', b => b, signal)
   const budget = (ms: number) => AbortSignal.timeout(ms)
 
-  /** Jalankan beberapa strategi (API lalu HTML) hedged; gagal semua -> satu error dengan rincian tiap strategi. */
   async function settle<T>(names: string[], tasks: ((s: AbortSignal) => Promise<T>)[], outer: AbortSignal): Promise<T> {
     try {
       return await hedge(
@@ -219,19 +198,17 @@ export function createLumos(): ProviderAdapter {
     }
   }
 
-  /** Thumbnail Lumos bisa berupa `?src=<base64url>`; dekode ke URL CDN langsung. */
   function image(raw?: string | null): string {
     if (!raw) return ''
-    // Atribut HTML mentah memuat `&amp;`; tanpa didekode parameter `src=`/`url=` tidak terbaca & URL jadi rusak.
     const src = decode(String(raw)).trim()
-    if (!src || /^(data|blob|javascript):/i.test(src)) return '' // placeholder lazy-load, bukan cover asli
+    if (!src || /^(data|blob|javascript):/i.test(src)) return ''
     if (src.startsWith('//')) return `https:${src}`
     if (/^https?:\/\//.test(src) && !/[?&](src|url)=/.test(src)) return src
     const m = src.match(/[?&;](?:src|url)=([^&#]+)/)
     if (m) {
       const v = m[1]
       try {
-        const dec = decodeURIComponent(v) // ?url=https%3A%2F%2F... (gaya next/image)
+        const dec = decodeURIComponent(v)
         if (/^https?:\/\//.test(dec)) return dec
       } catch {}
       if (/^[\w\-=]+$/.test(v)) {
@@ -247,7 +224,6 @@ export function createLumos(): ProviderAdapter {
     return site + (src.startsWith('/') ? '' : '/') + src
   }
 
-  /** Gambar pertama yang asli di sebuah kartu: utamakan data-src/srcset (lazy-load), lewati placeholder `data:`. */
   function cardImage(block: string): string {
     for (const tag of block.match(/<img\b[^>]*>/gi) ?? []) {
       const attr = (n: string) => tag.match(new RegExp(`\\s${n}="([^"]*)"`, 'i'))?.[1]
@@ -282,7 +258,6 @@ export function createLumos(): ProviderAdapter {
     }
   }
 
-  // ---- genre: slug unified -> slug milik Lumos (diambil dari /browse, di-memo 1 jam) ----
   const lumosGenres = memo(async () => {
     const html = await getHtml('/browse')
     const map = new Map<string, { slug: string; name: string }>()
@@ -294,12 +269,11 @@ export function createLumos(): ProviderAdapter {
     return map
   }, 3_600_000, 1)
 
-  /** Katalog /browse (kartu `htg-card`). */
   async function browse(o: BrowseOptions, signal: AbortSignal = budget(LIST_BUDGET_MS)): Promise<SeriesSummary[]> {
     let genre: { slug: string; name: string } | undefined
     if (o.genre) {
       genre = (await lumosGenres('').catch(() => undefined))?.get(o.genre)
-      if (!genre) return [] // genre ini tidak dikenal Lumos
+      if (!genre) return []
     }
     const params = new URLSearchParams()
     if (o.page > 1) params.set('page', String(o.page))
@@ -357,7 +331,6 @@ export function createLumos(): ProviderAdapter {
       return [...(await lumosGenres('')).values()].map(g => g.name)
     },
 
-    /** page 1 = instant search API (hedged dengan katalog `/browse?q=` sebagai cadangan); page > 1 = katalog. */
     async search(query, { page, limit }) {
       const signal = budget(LIST_BUDGET_MS)
       if (page > 1) return (await browse({ page, sort: 'latest', q: query }, signal)).slice(0, limit)
@@ -368,18 +341,14 @@ export function createLumos(): ProviderAdapter {
         return compact<SeriesSummary>(rows.map(toSummary))
       }
       const viaBrowse = (s: AbortSignal) => browse({ page: 1, sort: 'latest', q: query }, s)
-      // Instant search hanya memuat segelintir hasil; katalog `/browse?q=` lebih lengkap. Keduanya digabung (bukan siapa cepat),
-      // gagal salah satu tetap memberi hasil dari yang lain.
       const res = await Promise.allSettled([viaApi(signal), viaBrowse(signal)])
       const rows = res.flatMap(r => (r.status === 'fulfilled' ? r.value : []))
       if (!rows.length && res.every(r => r.status === 'rejected')) return settle(['api', 'browse'], [viaApi, viaBrowse], budget(LIST_BUDGET_MS))
       return [...new Map(rows.map(s => [s.id, s])).values()].slice(0, Math.max(limit, 40))
     },
 
-    /** Katalog penuh untuk crawler: `/browse` terbaru, halaman demi halaman. */
     catalog: ({ page }) => browse({ page, sort: 'latest' }),
 
-    /** Ukuran halaman ditentukan upstream; `limit` tidak berpengaruh. API home-latest, cadangan katalog terbaru. */
     async latest({ page }) {
       const signal = budget(LIST_BUDGET_MS)
       const viaApi = async (s: AbortSignal) => {
@@ -450,7 +419,6 @@ export function createLumos(): ProviderAdapter {
       }
     },
 
-    /** ref chapter = `<comicSlug>:<chapterSlug>` */
     async chapter(ref): Promise<ChapterContent> {
       const [slug, chapterSlug] = splitOnce(ref)
       const html = await getHtml(`/read/${pathSegment(slug)}/${pathSegment(chapterSlug)}`, budget(PAGE_BUDGET_MS))
@@ -467,7 +435,6 @@ export function createLumos(): ProviderAdapter {
         if (label.includes('prev') || label.includes('sebelumnya')) prev = m[2]
         else if (label.includes('next') || label.includes('selanjutnya')) next = m[2]
       }
-      // Cadangan: data navigasi yang ditanam di halaman.
       const flat = html.replace(/&quot;|&#34;/g, '"')
       const embedded = (key: string) => flat.match(new RegExp(`"${key}":\\[0,"([^"\\\\]+)"\\]`))?.[1] ?? null
       prev ??= embedded('prevChapterSlug')

@@ -16,7 +16,6 @@ export interface GiveawayClaimer {
 
 export interface GiveawayDetail extends GiveawayInfo {
   sender: { id: number; name: string }
-  /** jumlah yang kamu dapat; null bila belum mengambil */
   mine: number | null
   claims: GiveawayClaimer[]
 }
@@ -28,7 +27,6 @@ export class GiveawayService {
 
   constructor(private readonly pool: Pool) {}
 
-  /** Potong saldo, buat giveaway, dan pasang kartunya di Global Chat dalam satu transaksi. */
   async create(userId: number, p: { total: unknown; winners: unknown; mode: unknown; message?: unknown }): Promise<{ messageId: number; balance: number }> {
     const total = Number(p.total)
     const winners = Number(p.winners)
@@ -53,7 +51,6 @@ export class GiveawayService {
     return out
   }
 
-  /** Ambil bagian berikutnya: urutan klaim menentukan jumlahnya. Satu akun satu kali; pengirim tidak bisa mengambil miliknya sendiri. */
   async claim(userId: number, id: number): Promise<{ amount: number; rank: number; balance: number }> {
     try {
       return await inTx(this.pool, async c => {
@@ -102,7 +99,6 @@ export class GiveawayService {
     }
   }
 
-  /** Kembalikan sisa Coins giveaway yang lewat 24 jam ke pengirimnya. Dipanggil berkala dari pembacaan chat (dibatasi 30 dtk). */
   async sweepSoon(): Promise<void> {
     const now = Date.now()
     if (now - this.lastSweep < SWEEP_EVERY_MS) return

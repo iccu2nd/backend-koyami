@@ -9,13 +9,8 @@ export interface StickerItem {
   url: string
 }
 
-/**
- * Validasi URL stiker (ditambah admin): hanya https, tanpa kredensial, host publik berbentuk domain
- * (bukan localhost / alamat IP / .local). Server TIDAK mengunduh gambarnya: yang disimpan hanya teks URL.
- */
 export function cleanStickerUrl(raw: unknown): string {
   const s = String(raw ?? '').trim()
-  // eslint-disable-next-line no-control-regex
   if (!s || /[\s\u0000-\u001f\u007f]/.test(s)) throw new ValidationError('URL stiker tidak valid')
   if (s.length > MAX_STICKER_URL) throw new ValidationError(`URL stiker terlalu panjang (maks. ${MAX_STICKER_URL} karakter)`)
   let u: URL
@@ -36,11 +31,6 @@ export function cleanStickerUrl(raw: unknown): string {
 
 const MAX_STICKER_BYTES = 3 * 1024 * 1024
 
-/**
- * Pastikan URL benar-benar gambar yang bisa dimuat TANPA Referer/cookie, persis seperti yang dilakukan app pembaca.
- * Penyebab stiker "kelihatan di sebagian user saja": link halaman (bukan file gambar), hotlink-protection (403 tanpa Referer),
- * link bertanda tangan yang kedaluwarsa (Discord `?ex=&hm=`), atau file terlalu besar. Tidak ada yang disimpan di server.
- */
 export async function verifyStickerImage(url: string, fetchFn: typeof fetch = fetch): Promise<void> {
   const u = new URL(url)
   if (/(^|\.)discord(app)?\.(com|net)$/.test(u.hostname) && (u.searchParams.has('ex') || u.searchParams.has('hm') || u.searchParams.has('is')))
@@ -64,7 +54,6 @@ export async function verifyStickerImage(url: string, fetchFn: typeof fetch = fe
   if (total > MAX_STICKER_BYTES) throw new ValidationError(`Gambar stiker terlalu besar (${(total / 1048576).toFixed(1)} MB, maks. 3 MB)`)
 }
 
-/** Katalog stiker: baca publik (ringan, di-cache singkat), tambah/hapus khusus admin (route yang menjaga). */
 export class StickerService {
   private cache: { at: number; items: StickerItem[] } | null = null
   constructor(
@@ -77,7 +66,6 @@ export class StickerService {
     this.cache = null
   }
 
-  /** Terbaru dulu. */
   async list(): Promise<StickerItem[]> {
     const now = Date.now()
     if (this.cache && now - this.cache.at < this.ttlMs) return this.cache.items
@@ -102,21 +90,5 @@ export class StickerService {
     const { rowCount } = await this.pool.query('DELETE FROM stickers WHERE id = $1', [id])
     if (!rowCount) throw new NotFoundError('Stiker tidak ditemukan')
     this.bust()
-  }
-
-  /** Periksa semua stiker di katalog; kembalikan yang rusak (untuk dibersihkan admin). Komentar lama menyimpan salinan URL sendiri. */
-  async check(): Promise<{ total: number; broken: { id: number; url: string; reason: string }[] }> {
-    const items = await this.list()
-    const broken: { id: number; url: string; reason: string }[] = []
-    for (let i = 0; i < items.length; i += 8) {
-      await Promise.all(
-        items.slice(i, i + 8).map(it =>
-          this.verify(it.url).catch((e: Error) => {
-            broken.push({ id: it.id, url: it.url, reason: e.message })
-          })
-        )
-      )
-    }
-    return { total: items.length, broken: broken.sort((a, b) => b.id - a.id) }
   }
 }

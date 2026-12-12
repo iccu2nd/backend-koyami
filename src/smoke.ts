@@ -1,7 +1,3 @@
-/**
- * Uji langsung ke situs asli, tanpa DB/Redis:  npm run smoke  [provider...]
- * Alur per provider: latest -> search -> detail -> chapter. Exit code 1 jika ada yang gagal.
- */
 import { PROVIDER_KEYS, type ProviderKey } from './core/types.js'
 import { parseId } from './core/util.js'
 import { createProviders } from './providers/index.js'

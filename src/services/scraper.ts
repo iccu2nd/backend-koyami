@@ -28,7 +28,6 @@ interface ListMeta {
   providers: Record<string, ProviderStatus>
   degraded: boolean
   source: DataSource
-  /** Pesan singkat provider yang gagal (untuk diagnosa), mis. `lumos: HTTP 403 [server: cloudflare]`. */
   errors?: Record<string, string>
 }
 interface ListResult {
@@ -65,12 +64,10 @@ function statusOf(e: unknown): ProviderStatus {
   return 'error'
 }
 
-/** Sisakan item bertipe `type` (mis. "manga"); tanpa `type` semua lolos. */
 function filterByType(items: SeriesSummary[], type?: string): SeriesSummary[] {
   return type ? items.filter(i => i.type === type) : items
 }
 
-/** Gabungkan hasil beberapa provider: round-robin, deduplikasi judul sama, kumpulkan `sources`. */
 function mergeSeries(lists: SeriesSummary[][]): SeriesSummary[] {
   const byTitle = new Map<string, SeriesSummary>()
   const out: SeriesSummary[] = []
@@ -87,7 +84,6 @@ function mergeSeries(lists: SeriesSummary[][]): SeriesSummary[] {
         out.push(copy)
         continue
       }
-      // Varian "[Full ver.]" ketemu lebih dulu -> yang berjudul bersih jadi wakil kartu (sumber varian tetap disimpan).
       if (isVariantTitle(first.title) && !isVariantTitle(item.title)) {
         const old = { ...first }
         Object.assign(first, { ...item, genres: [...item.genres], sources: [...item.sources], cover: item.cover || old.cover })
@@ -107,11 +103,6 @@ function mergeSeries(lists: SeriesSummary[][]): SeriesSummary[] {
   return out
 }
 
-/**
- * Tunggu semua task, KECUALI: begitu satu task "bagus" (`good`) selesai, sisanya hanya ditunggu `graceMs` lagi.
- * Task yang belum selesai diganti `timedOut(i)`; task aslinya tetap jalan (mengisi cache untuk request berikutnya).
- * graceMs <= 0 = tunggu semua. Task tidak boleh reject (tangkap error di dalamnya).
- */
 export function settleWithGrace<T>(tasks: Promise<T>[], graceMs: number, good: (v: T) => boolean, timedOut: (i: number) => T): Promise<T[]> {
   return new Promise(resolve => {
     const out: (T | undefined)[] = new Array(tasks.length).fill(undefined)
@@ -144,7 +135,7 @@ export class ScraperService {
 
   constructor(
     private readonly o: {
-      adapters: ProviderAdapter[] // urutan = prioritas
+      adapters: ProviderAdapter[]
       cache: Cache
       store: Store
       views: ViewSink
@@ -159,8 +150,6 @@ export class ScraperService {
     }
   }
 
-  // ------------------------------------------------------------------ infra
-
   private adapter(key: ProviderKey): ProviderAdapter {
     const a = this.adapters.get(key)
     if (!a) throw new ValidationError(`Provider "${key}" tidak aktif`)
@@ -171,7 +160,6 @@ export class ScraperService {
     return provider ? [this.adapter(provider)] : [...this.adapters.values()]
   }
 
-  /** Semua panggilan ke upstream lewat sini: circuit breaker + statistik + normalisasi error. */
   private async call<T>(p: ProviderAdapter, fn: () => Promise<T>): Promise<T> {
     const br = this.breakers.get(p.key)!
     if (!br.canRequest()) throw new UnavailableError(`Provider ${p.key} sedang tidak tersedia (circuit open)`)
@@ -185,7 +173,7 @@ export class ScraperService {
       return v
     } catch (e) {
       if (e instanceof NotFoundError) {
-        br.success() // upstream sehat, datanya saja tidak ada
+        br.success()
         throw e
       }
       br.failure()
@@ -196,7 +184,6 @@ export class ScraperService {
     }
   }
 
-  /** Persistensi: background (server biasa) atau ditunggu inline (serverless, karena proses dibekukan setelah respons). */
   private async background(p: Promise<unknown>, what: string) {
     const safe = p.catch(e => this.o.log.warn({ err: (e as Error).message }, `background ${what} failed`))
     if (this.o.cfg.serverless) await safe
@@ -204,10 +191,6 @@ export class ScraperService {
 
   private readonly coverJobs = new Set<string>()
 
-  /**
-   * Seri di daftar yang covernya kosong: ambil halaman detailnya di background (maks. 3 paralel) supaya cover tersimpan di DB
-   * dan request daftar berikutnya sudah membawanya. Tidak di serverless (proses dibekukan setelah respons).
-   */
   private fillCovers(items: SeriesSummary[]) {
     if (this.o.cfg.serverless) return
     const todo = items.filter(i => i.id && !/^https?:\/\//.test(i.cover || '') && !this.coverJobs.has(i.id)).slice(0, 9)
@@ -221,7 +204,6 @@ export class ScraperService {
             const { provider, ref } = parseId(it.id)
             await this.refreshDetail(provider, ref, false, true)
           } catch {
-            /* gagal -> dicoba lagi oleh warmer (needingDetail) */
           } finally {
             setTimeout(() => this.coverJobs.delete(it.id), 10 * 60_000).unref()
           }
@@ -242,11 +224,7 @@ export class ScraperService {
     }))
   }
 
-  // ------------------------------------------------------------------ list (search / latest)
-
   private listFrom(p: ProviderAdapter, kind: 'search' | 'latest', a: { q?: string; page: number; limit: number; type?: string }) {
-    // Cache kosong (Redis restart / TTL habis) -> tampilkan data tersimpan di PostgreSQL seketika, segarkan di belakang.
-    // Tidak untuk serverless (proses dibeku setelah respons, refresh latar tidak bisa diandalkan) dan tidak untuk search.
     const local =
       kind === 'latest' && !this.o.cfg.serverless
         ? async () => {
@@ -291,7 +269,6 @@ export class ScraperService {
     const alive = settled.filter(r => r.state)
 
     if (!alive.length) {
-      // Semua provider gagal -> data terakhir yang pernah tersimpan di PostgreSQL.
       const rows = await local().catch(() => [])
       if (!rows.length) {
         const why = settled.map(r => ('error' in r && r.error ? `${r.key}: ${r.error}` : '')).filter(Boolean).join(' | ')
@@ -309,15 +286,11 @@ export class ScraperService {
     }
   }
 
-  /**
-   * Pencarian lengkap: semua provider live (grace/timeout lebih longgar dari list biasa) + DB tersimpan.
-   * Seri yang pernah di-crawl tapi tidak muncul di hasil live (mis. upstream membatasi jumlah hasil) ditambahkan di belakang.
-   */
   async search(q: string, o: PageQuery): Promise<ListResult> {
     const wait = { graceMs: this.o.cfg.searchGraceMs ?? this.o.cfg.listGraceMs, timeoutMs: this.o.cfg.searchTimeoutMs ?? this.o.cfg.aggregateTimeoutMs }
     const localP = withDeadline(Promise.resolve().then(() => this.o.store.searchLocal(q, dbPage(o))), 2500).catch((): SeriesSummary[] => [])
     const live = await this.fanOut(o, p => this.listFrom(p, 'search', { q, ...o }), () => localP, wait)
-    if (live.meta.source === 'db') return live // semua provider gagal: sudah murni data DB
+    if (live.meta.source === 'db') return live
     const extra = await localP
     if (!extra.length) return live
     const have = new Map(live.data.map(s => [normTitle(s.title), s]))
@@ -348,15 +321,12 @@ export class ScraperService {
     return this.fanOut(
       o,
       async p => {
-        // `type` tidak dikirim ke upstream (cache key tetap satu per halaman), difilter setelahnya.
         const r = await this.listFrom(p, 'latest', { ...o, type: undefined })
         return { ...r, value: filterByType(r.value, o.type) }
       },
       () => this.o.store.latestLocal(dbPage(o))
     )
   }
-
-  // ------------------------------------------------------------------ seri rusak (semua chapter error / tanpa gambar) disembunyikan dari daftar
 
   private broken: { at: number; ids: Set<string> } = { at: 0, ids: new Set() }
 
@@ -381,8 +351,6 @@ export class ScraperService {
     this.broken.at = 0
   }
 
-  // ------------------------------------------------------------------ DB-backed lists (popular / genre)
-
   private async dbList(key: string, q: PageQuery, load: () => Promise<SeriesSummary[]>): Promise<ListResult> {
     const { value, state } = await this.o.cache.getOrSet(key, this.o.cfg.ttl.db, load)
     this.fillCovers(value)
@@ -392,7 +360,6 @@ export class ScraperService {
     }
   }
 
-  /** Populer = paling banyak dibuka lewat API ini (hit detail) dalam `days` hari terakhir. */
   popular(o: PageQuery & { days: number }): Promise<ListResult> {
     return this.hideBroken(this.popularAll(o))
   }
@@ -401,7 +368,6 @@ export class ScraperService {
     return this.dbList(`p:${o.provider ?? ''}:${o.days}:${o.page}:${o.limit}`, o, () => this.o.store.popular({ ...dbPage(o), days: o.days }))
   }
 
-  /** Rekomendasi = rating tertinggi dari data tersimpan. */
   recommended(o: PageQuery): Promise<ListResult> {
     return this.hideBroken(this.recommendedAll(o))
   }
@@ -414,7 +380,6 @@ export class ScraperService {
     const { value, state } = await this.o.cache.getOrSet('g:all', this.o.cfg.ttl.genres, async () => {
       const rows = await this.o.store.genres()
       const seen = new Set(rows.map(r => r.slug))
-      // Genre yang dikenal provider tapi belum pernah muncul di DB (mis. Lumos) ikut ditampilkan.
       const lists = await Promise.all([...this.adapters.values()].map(a => (a.listGenres ? withDeadline(a.listGenres(), 6000).catch((): string[] => []) : Promise.resolve([] as string[]))))
       for (const names of lists) {
         for (const name of names) {
@@ -430,7 +395,6 @@ export class ScraperService {
     return { data: value, source: state === 'hit' ? 'cache' : state === 'stale' ? 'stale' : 'db' }
   }
 
-  /** Satu halaman katalog LENGKAP provider (untuk crawler) -> disimpan ke DB. Mengembalikan id seri di halaman itu ([] = habis / tak didukung). */
   async catalogPage(provider: ProviderKey, page: number, size: number): Promise<string[]> {
     const p = this.adapters.get(provider)
     if (!p?.catalog) return []
@@ -439,7 +403,6 @@ export class ScraperService {
     return items.map(s => s.id)
   }
 
-  /** Provider dengan katalog native (Lumos) ditarik live dulu -> tersimpan ke DB lengkap dengan genre. */
   private browseFrom(p: ProviderAdapter, slug: string, o: PageQuery & GenreFilters) {
     const key = `b:${p.key}:${slug}:${o.sort}:${o.type ?? ''}:${o.status ?? ''}:${o.page}`
     return this.o.cache.getOrSet(key, this.o.cfg.ttl.latest, async () => {
@@ -486,15 +449,11 @@ export class ScraperService {
     const load = () => this.o.store.byGenre(slug, { ...dbPage(o), sort: o.sort, type: o.type, status: o.status })
     const read = () => this.dbList(key, o, load)
 
-    // Katalog native (Lumos) ditarik live ke DB. Dulu SELALU ditunggu (sampai 5 dtk tiap kombinasi filter baru);
-    // sekarang data tersimpan dilayani langsung dan sinkronisasi jalan di belakang. Hanya bila DB masih kosong untuk
-    // genre ini, sinkronisasi ditunggu. Serverless membekukan proses setelah respons -> tunggu singkat saja.
     let res = await read()
     if (!native.length) {
-      /* tidak ada provider native */
     } else if (res.data.length === 0) {
       await sync(this.o.cfg.aggregateTimeoutMs)
-      const data = await load() // langsung ke DB: hasil kosong sebelumnya masih tersimpan di cache
+      const data = await load()
       res = { data, meta: { ...res.meta, count: data.length, source: 'db' } }
     } else if (this.o.cfg.serverless) {
       await sync(1500)
@@ -507,13 +466,9 @@ export class ScraperService {
     return res
   }
 
-  // ------------------------------------------------------------------ detail & chapter (dengan fallback)
-
   private readonly forcedAt = new Map<string, number>()
   private forceLog: number[] = []
-  /** Anggaran global ambil-ulang paksa per menit (semua pengguna): ?refresh=1 tidak bisa dipakai membanjiri upstream dengan id berbeda-beda. */
   private static readonly FORCE_GLOBAL_PER_MIN = 30
-  /** Ambil ulang manual dari pengguna: dibatasi 1x per kunci per menit + anggaran global per menit di server (di luar batas harian di aplikasi). */
   private allowForce(key: string): boolean {
     const now = Date.now()
     if (now - (this.forcedAt.get(key) ?? 0) < 60_000) return false
@@ -525,7 +480,6 @@ export class ScraperService {
     return true
   }
 
-  /** Cache negatif: id yang baru saja 404 di upstream tidak ditanyakan lagi ke upstream selama 60 detik (anti-banjir id acak). */
   private readonly missing = new Map<string, number>()
   private static readonly MISSING_TTL_MS = 60_000
   private static readonly MISSING_MAX = 2000
@@ -558,8 +512,6 @@ export class ScraperService {
         await this.background(this.o.store.saveDetail(d, lite ? { chapters: false } : undefined), 'saveDetail')
         return d
       },
-      // Cache kosong (Redis restart / TTL habis) tapi seri pernah diambil -> langsung dari PostgreSQL, refresh di background.
-      // Di serverless proses dibekukan setelah respons, jadi refresh background tidak bisa diandalkan -> tanpa fallback.
       this.o.cfg.serverless ? undefined : () => this.o.store.detailLocal(p.key, ref),
       force
     )
@@ -579,7 +531,6 @@ export class ScraperService {
     )
   }
 
-  /** Ambil chapter berikutnya di background supaya "lanjut baca" langsung dari cache. Kegagalan diabaikan. */
   private prefetchChapter(nextId: string | null) {
     if (!nextId || this.o.cfg.serverless || this.o.cfg.prefetchNextChapter === false) return
     try {
@@ -589,12 +540,10 @@ export class ScraperService {
     } catch {}
   }
 
-  /** Dipakai warmer: isi cache + DB tanpa menghitung view dan tanpa fallback. */
   async refreshDetail(provider: ProviderKey, ref: string, force = false, lite = false): Promise<void> {
     await this.detailFrom(this.adapter(provider), ref, force, lite)
   }
 
-  /** Seri yang sama di provider lain: dari DB (norm_title), jika kosong cari lewat search provider lain. */
   private async siblingsOf(provider: ProviderKey, ref: string): Promise<{ provider: ProviderKey; ref: string }[]> {
     const found = await this.o.store.findSeries(provider, ref).catch(() => null)
     if (!found) return []
@@ -653,7 +602,6 @@ export class ScraperService {
     }
     const saved = await this.o.store.chapterLocal(provider, ref).catch(() => null)
     if (saved) return { data: saved, meta: { provider, requestedId: id, fallback: false, source: 'db' } }
-    // Fallback: cari chapter bernomor sama pada seri yang sama di provider lain.
     const known = await this.o.store.findChapter(provider, ref).catch(() => null)
     if (known) {
       for (const sib of await this.siblingsOf(provider, known.seriesRef)) {
@@ -670,7 +618,6 @@ export class ScraperService {
     throw failure
   }
 
-  /** Cek gambar benar-benar bisa diunduh (status OK + content-type gambar). Mengembalikan jumlah gambar yang gagal. */
   private async probeImages(images: string[], headers: Record<string, string>): Promise<number> {
     let bad = 0
     let next = 0
@@ -695,10 +642,6 @@ export class ScraperService {
     return bad
   }
 
-  /**
-   * Perbaikan admin: ambil ulang chapter dari upstream (lewati cache), uji semua gambarnya. Kalau semua bisa dimuat -> simpan ke
-   * DB + cache (TTL panjang). Kalau gagal -> coba chapter bernomor sama di provider lain dan simpan atas id chapter ini.
-   */
   async fixChapter(
     provider: ProviderKey,
     ref: string,
@@ -747,4 +690,3 @@ export class ScraperService {
     return { status: 'broken', source: null, images: last.n, bad: last.bad, reason: last.reason }
   }
 }
-

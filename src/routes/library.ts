@@ -33,16 +33,6 @@ export const libraryRoutes: FastifyPluginAsync<{ auth: AuthService; library: Lib
   const idParams = { type: 'object', required: ['id'], properties: { id: { type: 'string', maxLength: 40 } } }
   const rate = { rateLimit: { max: 60, timeWindow: '1 minute' } }
 
-  app.get(
-    '/library/folders',
-    { schema: { tags: ['reading'], summary: 'Daftar folder bookmark milik akun — wajib login' }, config: rate },
-    async (req, reply) => {
-      const user = await auth.me(req.headers.authorization)
-      void reply.header('cache-control', 'no-store')
-      return { data: { folders: await library.folders(user.id) } }
-    }
-  )
-
   app.post(
     '/library/folders',
     { schema: { tags: ['reading'], summary: 'Buat folder bookmark (maks. 30, nama unik) — wajib login', body: nameBody }, config: rate },

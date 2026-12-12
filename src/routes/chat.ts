@@ -11,7 +11,6 @@ export const chatRoutes: FastifyPluginAsync<{ auth: AuthService; chat: ChatServi
     '/chat',
     {
       schema: { tags: ['chat'], summary: 'Global Chat: 200 pesan terakhir (lama → baru). Publik — tamu boleh membaca.' },
-      // app memanggil tiap ±4 dtk saat tab Chat terbuka (≈15/menit); batas longgar karena banyak pengguna bisa satu IP (NAT seluler)
       config: limit(240)
     },
     async (_req, reply) => {

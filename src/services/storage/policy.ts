@@ -87,7 +87,6 @@ export interface Forecast {
 
 export function forecast(samples: Sample[], limitBytes: number, criticalRatio: number): Forecast {
   const all = [...samples].sort((a, b) => a.at - b.at)
-  // Pakai jendela terbaru: lonjakan sesaat (crawler/impor awal) tidak boleh terus dihitung sebagai laju tumbuh permanen.
   const end = all[all.length - 1]
   const recent = end ? all.filter(s => s.at >= end.at - FORECAST_WINDOW_MS) : all
   const sorted = recent.length >= 2 && recent[recent.length - 1]!.at - recent[0]!.at >= HOUR_MS / 2 ? recent : all

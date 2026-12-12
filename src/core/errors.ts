@@ -42,7 +42,6 @@ export class TimeoutError extends AppError {
   }
 }
 
-/** Ubah error apa pun (fetch abort, parse, dll) menjadi AppError. */
 export function normalizeError(e: unknown): AppError | Error {
   if (e instanceof AppError) return e
   const err = e as { name?: string; message?: string }
@@ -60,13 +59,6 @@ export class NotConfiguredError extends AppError {
   }
 }
 
-/**
- * Error dari driver PostgreSQL / koneksi -> status HTTP yang tepat (bukan 500 polos).
- *  - 22xxx (angka di luar rentang, format salah, terlalu panjang) = input pengguna yang buruk -> 400
- *  - 23505 / 23503 (bentrok unik / relasi hilang) -> 409
- *  - timeout query, koneksi habis/putus, DB restart -> 503 (sementara, aman diulang)
- * null = bukan error database (tetap diperlakukan sebagai 500).
- */
 export function dbErrorStatus(e: unknown): { status: number; code: string; message: string } | null {
   const err = e as { code?: unknown; message?: unknown } | null
   const c = typeof err?.code === 'string' ? err.code : ''

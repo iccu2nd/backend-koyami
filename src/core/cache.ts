@@ -1,12 +1,10 @@
 import type { FastifyBaseLogger } from 'fastify'
 
-/** Subset ioredis yang dipakai. */
 export interface KV {
   get(key: string): Promise<string | null>
   set(key: string, value: string, mode: 'PX', ms: number): Promise<unknown>
 }
 
-/** fallback = cache kosong tapi ada data lokal (PostgreSQL) yang dilayani langsung sambil di-refresh di background */
 export type CacheState = 'hit' | 'stale' | 'miss' | 'fallback'
 interface Ttl {
   fresh: number
@@ -17,18 +15,8 @@ interface Envelope<T> {
   f: number
 }
 
-/**
- * Cache Redis dengan stale-while-revalidate + singleflight.
- *  - fresh  : langsung dipakai
- *  - stale  : dipakai langsung, di-refresh di background
- *  - gagal  : jika loader error dan masih ada data stale, data stale dipakai
- *  - kosong : jika `fallback` (mis. baca dari PostgreSQL) menghasilkan data, itu dilayani langsung dan
- *             loader jalan di background -> tetap cepat setelah Redis di-restart / TTL habis
- * Redis mati -> cache dilewati (layanan tetap jalan).
- */
 export class Cache {
   private readonly inflight = new Map<string, Promise<unknown>>()
-  /** L1 di memori proses: jawaban fresh dilayani tanpa round-trip Redis & tanpa JSON.parse ulang. */
   private readonly l1 = new Map<string, Envelope<unknown>>()
   private static readonly L1_MAX = 400
   private static readonly L1_MAX_AGE_MS = 30_000
@@ -92,7 +80,6 @@ export class Cache {
     }
   }
 
-  /** Simpan ke L1; kedaluwarsa L1 dibatasi supaya data tidak menua jauh dari Redis. */
   private remember<T>(key: string, env: Envelope<T>) {
     const f = Math.min(env.f, Date.now() + Cache.L1_MAX_AGE_MS)
     this.l1.delete(key)

@@ -1,4 +1,3 @@
-/** Adapter diuji dengan fetch ter-mock; bentuk payload mengikuti field yang dibaca scraper asli. */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { createKiryuu } from '../src/providers/kiryuu.js'
@@ -23,12 +22,12 @@ describe('shinigami', () => {
       const found = await a.search('shini', { page: 1, limit: 10 })
       const [s] = found
       assert.equal(s.id, 'shinigami:abc')
-      assert.equal(found.length, 1) // 'Shinigami News' & id kosong disaring
+      assert.equal(found.length, 1)
       assert.equal(s.type, 'manhwa')
       assert.equal(s.status, 'ongoing')
       assert.equal(s.latestChapter, '12')
       assert.ok(m.calls[0].startsWith('https://api.shinigami.io/v1/manga/list'))
-      assert.ok(m.calls[0].includes('q=shini') && m.calls[0].includes('page_size=30')) // minimal 30 per halaman agar hasil tidak sedikit
+      assert.ok(m.calls[0].includes('q=shini') && m.calls[0].includes('page_size=30'))
       assert.equal((await a.latest({ page: 1, limit: 10, type: 'manhwa' })).length, 1)
       assert.ok(m.calls[1].includes('is_update=true') && m.calls[1].includes('format=manhwa') && !m.calls[1].includes('q='))
       const d = await a.detail('abc')
@@ -146,7 +145,6 @@ describe('lumos (parser mengikuti scraper terbaru)', () => {
 })
 
 describe('lumos (ketahanan: mirror lambat/diblokir)', () => {
-  /** fetch palsu per-host: handler boleh menggantung (hormati abort) atau membalas. */
   function hostFetch(h: Record<string, (url: string, signal?: AbortSignal | null) => Promise<Response> | Response>) {
     const calls: string[] = []
     const original = globalThis.fetch
@@ -261,8 +259,8 @@ describe('kiryuu (scraping HTML)', () => {
       assert.equal(r[0].cover, `${B}/wp-content/uploads/solo-leveling.png`)
       assert.ok(m.calls.some(u => u.includes('nonce=26aeda56eb&action=search')))
       assert.ok(m.calls.some(u => u.includes('/?s=solo')))
-      assert.equal(m.calls.filter(u => u.includes('action=advanced_search')).length, 2) // halaman upstream 1 & 2
-      assert.equal(m.calls.filter(u => u.includes('action=get_nonce')).length, 1) // nonce dipakai bersama
+      assert.equal(m.calls.filter(u => u.includes('action=advanced_search')).length, 2)
+      assert.equal(m.calls.filter(u => u.includes('action=get_nonce')).length, 1)
     } finally { m.restore() }
   })
 
@@ -287,7 +285,7 @@ describe('kiryuu (scraping HTML)', () => {
       assert.equal(bodies[0].get('query'), 'solo')
       assert.equal(bodies[0].get('genre'), '[]')
       assert.equal(bodies[0].get('nonce'), 'abc123def4')
-      assert.ok(m.calls.some(u => u.includes('action=get_nonce'))) // dipaksa ambil ulang setelah balasan "0"
+      assert.ok(m.calls.some(u => u.includes('action=get_nonce')))
     } finally { globalThis.fetch = orig; m.restore() }
   })
 

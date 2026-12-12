@@ -21,13 +21,12 @@ test('slug username dari email', () => {
   assert.ok(slugUsername('!!').length >= 3)
 })
 
-// ---- service dengan pool tiruan ----
 const DAY = 86_400_000
 const clock = { now: 1_700_000_000_000 }
 const cooldown = (u: any) => (u.changedAt ? Math.max(0, Math.ceil((u.changedAt + 7 * DAY - clock.now) / 1000)) : 0)
 function fakes() {
   const users: any[] = []
-  const scrubbed: number[] = [] // id akun yang salinan kutipannya di chat dibersihkan
+  const scrubbed: number[] = []
   const pool = {
     async query(sql: string, p: any[] = []) {
       if (sql.startsWith('INSERT INTO users (username, email, google_sub)')) {
@@ -107,7 +106,6 @@ test('login Google: buat akun, masuk lagi = akun sama, me()', async () => {
   await assert.rejects(svc.google('bukan-email'), /Token Google tidak valid/)
 })
 
-// ---- foto profil awal dari akun Google ----
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6])
 function googleWithPicture(picture: string | undefined, image: () => Promise<any> = async () => ({ ok: true, arrayBuffer: async () => JPEG })) {
   const imageCalls: string[] = []
@@ -130,7 +128,7 @@ test('login Google pertama kali: foto akun Google jadi foto profil (sekali saja)
   assert.equal(r.user.avatarV, 1)
   assert.deepEqual(f.users[0].avatar, JPEG)
   assert.deepEqual(g.imageCalls, ['https://lh3.googleusercontent.com/a/ABC=s384-c'])
-  const again = await svc.google('budi@mail.com') // masuk lagi: tidak diunduh ulang
+  const again = await svc.google('budi@mail.com')
   assert.equal(again.user.avatarV, 1)
   assert.equal(g.imageCalls.length, 1)
 })
@@ -156,7 +154,7 @@ test('login Google: foto yang sudah ada tidak ditimpa', async () => {
   const f = fakes()
   f.users.push({ id: 1, username: 'budi', email: 'budi@mail.com', avatar: Buffer.from('lama'), avatarV: 3 })
   const g = googleWithPicture('https://lh3.googleusercontent.com/a/ABC=s96-c')
-  const r = await new AuthService(f.pool as any, { ...cfg, googleClientId: 'cid' }, log, g.http).google('budi@mail.com') // tertaut lewat email
+  const r = await new AuthService(f.pool as any, { ...cfg, googleClientId: 'cid' }, log, g.http).google('budi@mail.com')
   assert.equal(r.user.avatarV, 3)
   assert.equal(f.users[0].avatar.toString(), 'lama')
 })
@@ -192,35 +190,30 @@ test('profil: ganti nama bebas, username sekali per 7 hari', async () => {
   const a = await svc.google('budi@mail.com')
   await svc.google('andi@mail.com')
 
-  // nama: dipangkas spasi, kosong = hapus, >30 / karakter kontrol ditolak
   assert.equal((await svc.updateProfile(a.user.id, { displayName: '  Budi   Santoso ' })).displayName, 'Budi Santoso')
   assert.equal((await svc.updateProfile(a.user.id, { displayName: '' })).displayName, '')
   await assert.rejects(svc.updateProfile(a.user.id, { displayName: 'x'.repeat(31) }), /maksimal 30/)
   await assert.rejects(svc.updateProfile(a.user.id, { displayName: 'a\u0007b' }), /tidak valid/)
   await assert.rejects(svc.updateProfile(a.user.id, {}), /Tidak ada perubahan/)
 
-  // bio: dirapikan, kosong = hapus, >150 karakter / >3 baris / karakter kontrol ditolak
   assert.equal((await svc.updateProfile(a.user.id, { bio: '  Suka   manhwa \r\n\n\n\nAksi & romansa ' })).bio, 'Suka manhwa\n\nAksi & romansa')
   assert.equal((await svc.updateProfile(a.user.id, { bio: '' })).bio, '')
   await assert.rejects(svc.updateProfile(a.user.id, { bio: 'x'.repeat(151) }), /maksimal 150/)
   await assert.rejects(svc.updateProfile(a.user.id, { bio: 'a\nb\nc\nd' }), /maksimal 3 baris/)
   await assert.rejects(svc.updateProfile(a.user.id, { bio: 'a\u0007b' }), /tidak valid/)
 
-  // username: format, bentrok, lalu berhasil -> cooldown aktif
   await assert.rejects(svc.updateProfile(a.user.id, { username: 'a!' }), /Username 3–20/)
   await assert.rejects(svc.updateProfile(a.user.id, { username: 'ANDI' }), /sudah dipakai/)
   const same = await svc.updateProfile(a.user.id, { username: 'budi' })
-  assert.equal(same.usernameCooldownSec, 0) // sama persis: bukan penggantian
+  assert.equal(same.usernameCooldownSec, 0)
   const changed = await svc.updateProfile(a.user.id, { username: 'budibaru' })
   assert.equal(changed.username, 'budibaru')
   assert.equal(changed.usernameCooldownSec, 7 * 86400)
 
-  // selama cooldown ditolak (429) dengan sisa waktu; nama tetap bisa diganti
   clock.now += 2 * DAY + 3 * 3600 * 1000
   await assert.rejects(svc.updateProfile(a.user.id, { username: 'budi2' }), /dalam 4 hari 21 jam/)
   assert.equal((await svc.updateProfile(a.user.id, { displayName: 'Budi' })).displayName, 'Budi')
 
-  // lewat 7 hari -> boleh lagi
   clock.now += 5 * DAY
   assert.equal((await svc.updateProfile(a.user.id, { username: 'budi2' })).username, 'budi2')
 })
@@ -231,7 +224,7 @@ test('hapus akun: akun hilang, token lama tidak berlaku, hapus ulang ditolak', a
   const a = await svc.google('budi@mail.com')
   await svc.deleteAccount(a.user.id)
   assert.equal(f.users.length, 0)
-  assert.deepEqual(f.scrubbed, [a.user.id]) // kutipan akun ini di chat orang lain dibersihkan sebelum akun dihapus
+  assert.deepEqual(f.scrubbed, [a.user.id])
   await assert.rejects(svc.me(`Bearer ${a.token}`), /Akun tidak ditemukan/)
   await assert.rejects(svc.deleteAccount(a.user.id), /Akun tidak ditemukan/)
 })

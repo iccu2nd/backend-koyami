@@ -3,7 +3,6 @@ import { AppError } from '../core/errors.js'
 import type { AuthService, AuthUser } from '../services/auth.js'
 import type { CommentService } from '../services/comments.js'
 
-/** 403 MUTED bila akun sedang dibisukan owner. */
 export function assertNotMuted(user: Pick<AuthUser, 'mutedUntil' | 'muteReason'>, now = Date.now()) {
   if (!user.mutedUntil || user.mutedUntil <= now) return
   const until = user.mutedUntil > Date.UTC(3000, 0, 1)
@@ -123,7 +122,6 @@ export const commentRoutes: FastifyPluginAsync<{ auth: AuthService; comments: Co
       const b = req.body as { target: string; body?: string; parentId?: number | null; stickerId?: number | null }
       const item = await comments.add(user.id, b.target, b.body ?? '', b.parentId, b.stickerId)
       void reply.header('cache-control', 'no-store')
-      // `me` = akun terbaru (XP/level setelah komentar) supaya app tak perlu request tambahan
       return { data: item, me: await auth.me(req.headers.authorization) }
     }
   )

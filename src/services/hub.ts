@@ -1,9 +1,5 @@
 import type { WebSocket } from 'ws'
 
-/**
- * dm: `msg` = isi pesan lengkap (sudut pandang penerima) supaya app menampilkannya seketika tanpa request tambahan.
- * read: `upTo` = id pesan terakhir milik penerima event yang sudah dibaca, supaya centang biru berubah seketika.
- */
 export type HubEvent =
   | { t: 'dm' | 'read' | 'del'; from: number; id?: number; upTo?: number; msg?: object }
   | { t: 'chat' }
@@ -14,24 +10,19 @@ export class Hub {
   private readonly users = new Map<number, Set<WebSocket>>()
   private readonly all = new Set<WebSocket>()
   private guests = 0
-  /** Masa tenggang offline: koneksi putus-nyambung singkat (pindah app, sinyal goyang) tidak dianggap offline & tidak menyiarkan apa pun. */
   private readonly pendingOff = new Map<number, NodeJS.Timeout>()
   private lastAnnounced = -1
   private announceTimer?: NodeJS.Timeout
-  /** Dipanggil saat pengguna jadi online (koneksi pertama) atau offline (koneksi terakhir putus). */
   onPresence?: (userId: number, online: boolean) => void
 
-  /** Pengguna dianggap online selama punya minimal satu koneksi WebSocket terbuka. */
   isOnline(userId: number): boolean {
-    return this.users.has(userId) // termasuk selama masa tenggang offline
+    return this.users.has(userId)
   }
 
-  /** Jumlah pengguna online: akun unik + tamu yang tersambung. */
   onlineCount(): number {
     return this.users.size + this.guests
   }
 
-  /** Siarkan jumlah online ke semua koneksi; digabung (maks. sekali per 3 dtk) dan dilewati bila angkanya tidak berubah, supaya server tetap ringan. */
   private scheduleAnnounce(): void {
     if (this.announceTimer) return
     this.announceTimer = setTimeout(() => {
@@ -47,7 +38,6 @@ export class Hub {
   add(userId: number | null, ws: WebSocket): void {
     this.all.add(ws)
     if (userId == null) this.guests++
-    // Koneksi baru langsung tahu jumlah online saat ini (tanpa menunggu siaran berikutnya).
     const hello: HubEvent = { t: 'online', n: this.onlineCount() }
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(hello))
     this.scheduleAnnounce()

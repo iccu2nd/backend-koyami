@@ -7,11 +7,8 @@ export interface AppPopup {
   imageUrl: string | null
   buttonText: string | null
   buttonUrl: string | null
-  /** true = tampil tiap aplikasi dibuka; false = sekali per perangkat */
   repeat: boolean
-  /** epoch ms */
   createdAt: number
-  /** epoch ms; null = tidak kedaluwarsa */
   expiresAt: number | null
 }
 
@@ -22,7 +19,6 @@ export interface NewAppPopup {
   buttonText?: string | null
   buttonUrl?: string | null
   repeat?: boolean
-  /** ISO-8601; kosong = tidak kedaluwarsa */
   expiresAt?: string | null
 }
 
@@ -41,7 +37,6 @@ const toPopup = (r: Record<string, any>): AppPopup => ({
   expiresAt: r.expires_at ? new Date(r.expires_at).getTime() : null
 })
 
-/** Popup saat aplikasi dibuka. Tabel kecil, di-cache 20 detik. */
 const ACTIVE_TTL_MS = 20_000
 
 export class PopupRepo {
@@ -49,7 +44,6 @@ export class PopupRepo {
 
   constructor(private readonly pool: Pool) {}
 
-  /** Yang aktif & belum kedaluwarsa, terbaru dulu. */
   async active(limit = 5): Promise<AppPopup[]> {
     const hit = this.activeCache.get(limit)
     if (hit && Date.now() - hit.at < ACTIVE_TTL_MS) return hit.items

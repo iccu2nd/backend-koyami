@@ -4,7 +4,6 @@ import type { AuthService } from '../services/auth.js'
 import type { CoinService } from '../services/coins.js'
 import type { ShopService } from '../services/shop.js'
 
-/** Panel owner untuk Coins & Shop (tidak tampil di /docs). */
 export const adminShopRoutes: FastifyPluginAsync<{ auth: AuthService; coins: CoinService; shop: ShopService }> = async (app, { auth, coins, shop }) => {
   const guard = async (req: { headers: { authorization?: string } }) => {
     await auth.requireOwner(req.headers.authorization)
@@ -12,7 +11,6 @@ export const adminShopRoutes: FastifyPluginAsync<{ auth: AuthService; coins: Coi
   const strict = { rateLimit: { max: 60, timeWindow: '1 minute' } }
   const idParams = { type: 'object', properties: { id: { type: 'integer', minimum: 1 } }, required: ['id'] }
 
-  /** Atur saldo Coins user: kirim tepat satu dari `balance` (nilai total) atau `delta` (+/−). */
   app.patch<{ Params: { id: number }; Body: { balance?: number; delta?: number; note?: string } }>(
     '/admin/users/:id/coins',
     {
@@ -33,12 +31,6 @@ export const adminShopRoutes: FastifyPluginAsync<{ auth: AuthService; coins: Coi
       }
     },
     async req => ({ data: { balance: await coins.adminAdjust(req.params.id, req.body, req.body.note) } })
-  )
-
-  app.get<{ Params: { id: number }; Querystring: { limit?: number; before?: number } }>(
-    '/admin/users/:id/coins',
-    { onRequest: guard, config: strict, schema: { hide: true, params: idParams, querystring: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 100 }, before: { type: 'integer', minimum: 1 } } } } },
-    async req => ({ data: { balance: await coins.balance(req.params.id), ...(await coins.history(req.params.id, req.query.limit ?? 30, req.query.before)) } })
   )
 
   app.get('/admin/shop/items', { onRequest: guard, config: strict, schema: { hide: true } }, async () => ({ data: await shop.adminList() }))

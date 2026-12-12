@@ -1,6 +1,5 @@
 import type { Pool } from 'pg'
 
-/** Tempat sebuah komentar ditulis (seri / chapter). Diisi server supaya app tidak perlu request detail seri/chapter satu per baris. */
 export interface CommentOrigin {
   seriesId: string
   title: string
@@ -10,14 +9,8 @@ export interface CommentOrigin {
   chapterNumber?: string
 }
 
-/**
- * `target` ("s:<provider>:<ref>" / "c:<provider>:<ref chapter>") -> judul, cover, nomor chapter dari PostgreSQL lokal.
- * Dua query untuk seluruh halaman (bukan satu per baris). Target yang tidak ada di DB tidak disertakan;
- * app lalu mengambilnya sendiri sekali dan menyimpannya.
- */
-/** Cache di memori proses: judul/cover hampir tak berubah -> DB hanya ditanya untuk target yang belum pernah dilihat. */
 const HIT_MS = 6 * 3600_000
-const MISS_MS = 60_000 // target yang belum ada di DB tidak ditanya ulang tiap request
+const MISS_MS = 60_000
 const MAX = 3000
 const memo = new Map<string, { o: CommentOrigin | null; exp: number }>()
 const remember = (t: string, o: CommentOrigin | null) => {
@@ -74,7 +67,6 @@ export async function originsFor(pool: Pick<Pool, 'query'>, targets: string[]): 
     }
     for (const t of todo) remember(t, out.get(t) ?? null)
   } catch {
-    /* hanya pelengkap tampilan: gagal = app mencari sendiri (tidak di-cache supaya dicoba lagi) */
   }
   return out
 }

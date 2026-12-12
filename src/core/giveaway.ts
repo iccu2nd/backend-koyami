@@ -12,15 +12,10 @@ export interface GiveawayInfo {
   winners: number
   mode: GiveawayMode
   claimed: number
-  /** open = masih bisa diambil, done = habis diambil, expired = lewat 24 jam */
   status: 'open' | 'done' | 'expired'
   expiresAt: number
 }
 
-/**
- * Bagian tiap pemenang menurut urutan klaim; jumlahnya selalu tepat `total` dan tiap bagian minimal 1.
- * equal: rata, sisa pembagian ke pengklaim paling awal. rank: bobot turun (n, n-1, ..., 1) di atas jatah dasar 1.
- */
 export function splitGiveaway(total: number, winners: number, mode: GiveawayMode): number[] {
   if (mode === 'equal') {
     const base = Math.floor(total / winners)

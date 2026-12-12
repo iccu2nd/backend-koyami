@@ -9,5 +9,4 @@ const factories: Record<ProviderKey, () => ProviderAdapter> = {
   kiryuu: createKiryuu
 }
 
-/** Urutan `keys` = prioritas provider. */
 export const createProviders = (keys: ProviderKey[]): ProviderAdapter[] => keys.map(k => factories[k]())

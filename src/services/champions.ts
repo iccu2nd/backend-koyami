@@ -3,50 +3,37 @@ import type { Pool } from 'pg'
 import { COIN_REWARDS } from '../core/coins.js'
 import { seasonWindow } from '../core/xp.js'
 
-/** Pengirim push juara (diimplementasi PushService). Mengembalikan true bila benar-benar terkirim. */
 export interface ChampionNotifier {
   readonly configured: boolean
   champion(userId: number, rank: number, seasonXp: number, season: number): Promise<boolean>
-  /** Opsional: push massal / personal season. `ready()` false = push mati, jangan menandai pengumuman sebagai terkirim. */
   ready?(): Promise<boolean>
   seasonStart?(season: number): Promise<boolean>
   seasonEnding?(userId: number, season: number, rank: number, gap: number, daysLeft: number): Promise<boolean>
 }
 
 export interface ChampionHistory {
-  /** jumlah season menjadi juara 1 / 2 / 3 */
   first: number
   second: number
   third: number
-  /** juara terbaru dulu (maks. 8): `weekStart` = awal season itu, 00.00 WIB (epoch ms); `weekXp` = XP season (nama `week*` demi kompatibilitas app lama) */
   recent: { season: number; weekStart: number; rank: number; weekXp: number }[]
-  /** jumlah season yang diikuti (lencana "Veteran"): XP >= MIN_PARTICIPANT_XP atau Top 3 */
   played: number
 }
 
 export interface FinalizeResult {
-  /** season yang dibekukan (0 = belum ada season yang selesai) */
   season: number
-  /** juara baru yang dicatat (0 = season itu sudah dibekukan sebelumnya atau tak ada XP) */
   inserted: number
-  /** push terkirim pada putaran ini */
   notified: number
 }
 
 const TICK_MS = 10 * 60_000
 const FIRST_TICK_MS = 30_000
-/** Push yang gagal dicoba lagi sampai sejauh ini sejak juara dicatat; lewat itu dianggap basi. */
 const RETRY_WINDOW = '3 days'
-/** XP minimum di satu season supaya dihitung "ikut" (lencana Veteran); Top 3 selalu dihitung. */
 export const MIN_PARTICIPANT_XP = 50
 const DAY_MS = 86_400_000
-/** Push "segera berakhir" dikirim saat sisa waktu <= ini; "season dimulai" hanya bila belum lewat ini sejak awal. */
 const ENDING_BEFORE_MS = 3 * DAY_MS
 const START_WITHIN_MS = 2 * DAY_MS
-/** Batas penerima push "segera berakhir" per season (peringkat teratas dulu). */
 const ENDING_MAX = 300
 
-/** Peringkat season [$1, $2): XP terbanyak, seri = yang lebih dulu mencapainya, akun diblokir tidak ikut. Sama dengan aturan papan. */
 const RANKED = `
   SELECT w.user_id, w.wxp, row_number() OVER (ORDER BY w.wxp DESC, w.last_at ASC, w.user_id ASC)::int AS rank
     FROM (
@@ -68,13 +55,11 @@ SELECT $3::int, r.user_id, r.rank, r.wxp
  WHERE r.rank <= 3 OR r.wxp >= ${MIN_PARTICIPANT_XP}
 ON CONFLICT DO NOTHING`
 
-/** Hadiah: frame juara dipasang otomatis bila pemenang belum memakai frame apa pun (yang sudah punya pilihan tidak ditimpa). */
 const EQUIP_SQL = `
 UPDATE users u SET frame = 'champ' || w.rank
   FROM season_winners w
  WHERE w.season = $1 AND w.user_id = u.id AND (u.frame IS NULL OR u.frame = '')`
 
-/** Hadiah Coins juara season (Top 3): atomik & idempotent lewat indeks unik (user, kind, ref). */
 const COIN_SQL = `
 WITH w AS (
   SELECT w.user_id, CASE w.rank WHEN 1 THEN $2::bigint WHEN 2 THEN $3::bigint ELSE $4::bigint END AS amt
@@ -88,18 +73,12 @@ WITH w AS (
 )
 UPDATE users u SET coins = u.coins + ins.delta FROM ins WHERE u.id = ins.user_id`
 
-/** Peringkat berjalan + selisih XP untuk melewati satu peringkat di atas (+1: seri dimenangkan yang lebih dulu). */
 const ENDING_SQL = `
 WITH r AS (${RANKED})
 SELECT user_id, wxp, rank,
        CASE WHEN lag(wxp) OVER (ORDER BY rank) IS NULL THEN 0 ELSE lag(wxp) OVER (ORDER BY rank) - wxp + 1 END AS gap
   FROM r ORDER BY rank LIMIT ${ENDING_MAX}`
 
-/**
- * Juara papan XP season. Tiap season baru (60 hari ≈ 2 bulan, 00.00 WIB) tiga teratas season sebelumnya dibekukan ke `season_winners`
- * (aturan urutan sama dengan papan: XP terbanyak, seri = yang lebih dulu mencapainya, akun diblokir tidak ikut), lalu tiap juara
- * dikirimi push sekali. Aman dipanggil berulang: baris yang sudah ada tidak dicatat ulang dan push yang sudah terkirim tidak diulang.
- */
 export class SeasonChampions {
   private timer?: NodeJS.Timeout
   private first?: NodeJS.Timeout
@@ -139,15 +118,15 @@ export class SeasonChampions {
     this.running = true
     try {
       const current = seasonWindow(now)
-      const prev = current.season > 1 ? seasonWindow(current.startAt - 1) : undefined // 1 ms sebelum ganti season = season yang baru selesai
+      const prev = current.season > 1 ? seasonWindow(current.startAt - 1) : undefined
       let inserted = 0
       if (prev && this.doneSeason !== prev.season) {
         const res = await this.pool.query(INSERT_SQL, [prev.startDay, current.startDay, prev.season])
         inserted = res.rowCount ?? res.rows?.length ?? 0
-        await this.pool.query(PARTICIPANTS_SQL, [prev.startDay, current.startDay, prev.season]) // lencana Veteran
-        if (inserted) await this.pool.query(EQUIP_SQL, [prev.season]).catch(() => undefined) // hadiah frame juara
+        await this.pool.query(PARTICIPANTS_SQL, [prev.startDay, current.startDay, prev.season])
+        if (inserted) await this.pool.query(EQUIP_SQL, [prev.season]).catch(() => undefined)
         const r = COIN_REWARDS.season
-        await this.pool.query(COIN_SQL, [prev.season, r[1], r[2], r[3]]).catch(e => this.log.warn({ err: (e as Error).message }, 'season coins failed')) // hadiah Coins (aman diulang)
+        await this.pool.query(COIN_SQL, [prev.season, r[1], r[2], r[3]]).catch(e => this.log.warn({ err: (e as Error).message }, 'season coins failed'))
         this.doneSeason = prev.season
         if (inserted) this.log.info({ season: prev.season, inserted }, 'season champions recorded')
       }
@@ -159,7 +138,6 @@ export class SeasonChampions {
     }
   }
 
-  /** Tandai pengumuman (season, kind) sebagai terkirim; true hanya untuk yang pertama (aman dari dobel kirim, juga lintas restart). */
   private async claim(season: number, kind: string): Promise<boolean> {
     const { rows } = await this.pool.query(
       'INSERT INTO season_notices (season, kind) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING season',
@@ -168,7 +146,6 @@ export class SeasonChampions {
     return rows.length > 0
   }
 
-  /** Push season: "season dimulai" (siaran) dan "segera berakhir" (personal, peringkat + selisih XP). Masing-masing sekali per season. */
   private async announce(now: number): Promise<void> {
     const push = this.push
     if (!push?.configured || (push.ready && !(await push.ready()))) return
@@ -206,7 +183,7 @@ export class SeasonChampions {
       } catch (e) {
         this.log.warn({ user: r.user_id, err: (e as Error).message }, 'champion push failed')
       }
-      if (!ok) continue // push dimatikan / gagal: coba lagi di putaran berikut (selama masih dalam jendela)
+      if (!ok) continue
       sent++
       await this.pool
         .query('UPDATE season_winners SET notified_at = now() WHERE season = $1 AND rank = $2', [r.season, r.rank])
@@ -215,7 +192,6 @@ export class SeasonChampions {
     return sent
   }
 
-  /** Riwayat juara satu pengguna (publik). */
   async history(userId: number): Promise<ChampionHistory> {
     const [counts, played, recent] = await Promise.all([
       this.pool.query('SELECT rank, count(*)::int AS n FROM season_winners WHERE user_id = $1 GROUP BY rank', [userId]),

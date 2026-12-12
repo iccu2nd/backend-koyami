@@ -6,7 +6,6 @@ export const pushTopic = (seriesId: string) => 's_' + createHash('sha1').update(
 
 const num = (s: string) => (Number.isFinite(parseFloat(s)) ? parseFloat(s) : -Infinity)
 
-/** Chapter terbaru dari daftar chapter baru (nomor terbesar; bila tidak ada nomor, yang terakhir). */
 export function newestOf(chapters: ChapterSummary[]): ChapterSummary | undefined {
   return chapters.reduce<ChapterSummary | undefined>((best, c) => (!best || num(c.number) >= num(best.number) ? c : best), undefined)
 }
@@ -27,18 +26,11 @@ export interface PushLogEntry {
   ok: boolean
   error: string | null
 }
-/** Penyimpanan pengaturan & riwayat (diimplementasi PgStore). */
 export interface PushRepo {
   pushSettings(): Promise<PushSettings>
   logPush(e: PushLogEntry): Promise<void>
 }
 
-/**
- * Push realtime lewat Firebase Cloud Messaging. Aktif hanya bila FIREBASE_SERVICE_ACCOUNT diisi
- * (JSON service account, mentah atau base64); pengaturan hidup/mati diatur dari panel admin.
- *  - chapter baru: pesan data-only ke topic komik (`s_<sha1>`), app yang mem-bookmark komik itu sudah subscribe
- *  - broadcast manual dari admin: topic `all`, semua perangkat subscribe
- */
 export class PushService {
   private messaging?: Promise<Messaging | null>
   private cached?: { at: number; v: PushSettings }
@@ -97,10 +89,6 @@ export class PushService {
     }
   }
 
-  /**
-   * Beri tahu satu juara papan XP season. Pesan data-only ke topic pribadi `u_<id>` (app subscribe saat login);
-   * teks notifikasinya dirangkai di app. Mengembalikan false bila push belum siap / dimatikan (supaya dicoba lagi nanti), melempar bila kirim gagal.
-   */
   async champion(userId: number, rank: number, seasonXp: number, season: number): Promise<boolean> {
     if (!this.configured) return false
     const st = await this.settings()
@@ -115,14 +103,12 @@ export class PushService {
     return true
   }
 
-  /** Push massal & personal musim ini boleh dikirim? (FCM terpasang, push dinyalakan admin, klien siap) */
   async ready(): Promise<boolean> {
     if (!this.configured) return false
     if (!(await this.settings()).enabled) return false
     return !!(await this.init())
   }
 
-  /** Season baru dimulai: siaran ke semua perangkat (topic `all`); teksnya dirangkai di app. */
   async seasonStart(season: number): Promise<boolean> {
     if (!(await this.ready())) return false
     const m = await this.init()
@@ -131,7 +117,6 @@ export class PushService {
     return true
   }
 
-  /** Season segera berakhir, personal ke `u_<id>`: peringkatmu, selisih XP untuk melewati yang di atas (0 = sudah #1), sisa hari. */
   async seasonEnding(userId: number, season: number, rank: number, gap: number, daysLeft: number): Promise<boolean> {
     if (!(await this.ready())) return false
     const m = await this.init()
@@ -144,10 +129,6 @@ export class PushService {
     return true
   }
 
-  /**
-   * Beri tahu pemilik pesan Global Chat bahwa ada yang membalasnya. Data-only ke topic pribadi `u_<id>` (app subscribe saat login);
-   * teks notifikasinya dirangkai di app. Mengembalikan false bila push belum siap / dimatikan, melempar bila kirim gagal.
-   */
   async chatReply(userId: number, fromName: string, body: string, msgId: number): Promise<boolean> {
     if (!this.configured) return false
     const st = await this.settings()
@@ -162,10 +143,6 @@ export class PushService {
     return true
   }
 
-  /**
-   * Beri tahu penulis komentar bahwa ada yang membalasnya. Data-only ke topic pribadi `u_<id>`; teks notifikasi dirangkai di app.
-   * Mengembalikan false bila push belum siap / dimatikan, melempar bila kirim gagal.
-   */
   async commentReply(userId: number, fromName: string, body: string, target: string, commentId: number): Promise<boolean> {
     if (!this.configured) return false
     const st = await this.settings()
@@ -180,10 +157,6 @@ export class PushService {
     return true
   }
 
-  /**
-   * Beri tahu seseorang bahwa ada yang mengirim permintaan pertemanan. Data-only ke topic pribadi `u_<id>`;
-   * teks notifikasinya dirangkai di app, ketuk = buka halaman permintaan teman. Mengembalikan false bila push belum siap / dimatikan.
-   */
   async friendRequest(userId: number, fromId: number, fromName: string): Promise<boolean> {
     if (!this.configured) return false
     const st = await this.settings()
@@ -198,10 +171,6 @@ export class PushService {
     return true
   }
 
-  /**
-   * Beri tahu seseorang bahwa temannya mengirim pesan pribadi. Data-only ke topic pribadi `u_<id>`;
-   * teks notifikasinya dirangkai di app, ketuk = buka chat dengan pengirim. Mengembalikan false bila push belum siap / dimatikan.
-   */
   async directMessage(userId: number, fromId: number, fromName: string, body: string, msgId: number): Promise<boolean> {
     if (!this.configured) return false
     const st = await this.settings()
@@ -216,7 +185,6 @@ export class PushService {
     return true
   }
 
-  /** Kirim notifikasi manual ke semua perangkat. Melempar Error berpesan jelas bila push belum siap / dimatikan. */
   async broadcast(p: { title: string; body: string; seriesId?: string | null }): Promise<void> {
     if (!this.configured) throw new Error('FIREBASE_SERVICE_ACCOUNT belum diisi di server')
     const st = await this.settings()

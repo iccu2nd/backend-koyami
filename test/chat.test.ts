@@ -22,7 +22,7 @@ function fakePool() {
       }
       if (sql.startsWith('DELETE FROM chat_messages WHERE id <=')) {
         const sorted = [...rows].sort((a, b) => b.id - a.id)
-        const cut = sorted[p[0]] // OFFSET n LIMIT 1
+        const cut = sorted[p[0]]
         if (cut) for (let i = rows.length - 1; i >= 0; i--) if (rows[i].id <= cut.id) rows.splice(i, 1)
         return { rows: [] }
       }
@@ -52,7 +52,7 @@ test('chat: tabel dipangkas ke CHAT_KEEP pesan terakhir, daftar urut lama → ba
   const svc = new ChatService(pool as any, ['own@x.id'])
   const total = CHAT_KEEP + 10
   for (let i = 1; i <= total; i++) {
-    pool.tick(11_000) // di luar jendela burst 10 dtk
+    pool.tick(11_000)
     await svc.add(i % 2 ? 1 : 2, `pesan ${i}`)
     assert.ok(pool.rows.length <= CHAT_KEEP)
   }
@@ -79,8 +79,8 @@ test('chat: hapus hanya milik sendiri, owner boleh hapus semua', async () => {
   const svc = new ChatService(pool as any)
   const a = await svc.add(1, 'punya budi')
   await assert.rejects(svc.remove(2, false, a.id), /tidak ditemukan/)
-  await svc.remove(2, true, a.id) // owner
-  await assert.rejects(svc.remove(1, false, a.id), /tidak ditemukan/) // sudah hilang
+  await svc.remove(2, true, a.id)
+  await assert.rejects(svc.remove(1, false, a.id), /tidak ditemukan/)
 })
 
 test('chat: balasan menyimpan kutipan, tetap tampil walau pesan asli dihapus; balas pesan yang tak ada ditolak', async () => {
@@ -93,7 +93,7 @@ test('chat: balasan menyimpan kutipan, tetap tampil walau pesan asli dihapus; ba
   await svc.remove(2, false, a.id)
   const list = await svc.list()
   assert.equal(list[0].replyTo?.body, 'halo semua apa kabar')
-  assert.equal(list[0].replyTo?.userId, 2) // id pengirim kutipan tetap ada walau pesan aslinya dihapus
+  assert.equal(list[0].replyTo?.userId, 2)
   await assert.rejects(svc.add(1, 'balas hantu', 9999), /sudah tidak ada/)
 })
 
@@ -103,15 +103,15 @@ test('chat: balasan memicu push ke pemilik pesan, bukan ke diri sendiri dan buka
   let fail = false
   const push = { chatReply: async (...a: any[]) => { calls.push(a); if (fail) throw new Error('fcm down'); return true } }
   const svc = new ChatService(pool as any, [], undefined, push)
-  const a = await svc.add(2, 'halo semua') // pesan biasa -> tanpa push
+  const a = await svc.add(2, 'halo semua')
   assert.equal(calls.length, 0)
-  const b = await svc.add(1, 'baik\n  kabar', a.id) // budi membalas andi
+  const b = await svc.add(1, 'baik\n  kabar', a.id)
   assert.deepEqual(calls, [[2, 'budi', 'baik\n  kabar', b.id]])
-  await svc.add(2, 'balas diri sendiri', a.id) // andi membalas pesannya sendiri -> tanpa push
+  await svc.add(2, 'balas diri sendiri', a.id)
   assert.equal(calls.length, 1)
   fail = true
   const c = await svc.add(1, 'push gagal', a.id)
-  assert.equal(c.body, 'push gagal') // pesan tetap terkirim
+  assert.equal(c.body, 'push gagal')
   assert.equal(calls.length, 2)
 })
 

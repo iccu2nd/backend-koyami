@@ -14,7 +14,6 @@ export function createPool(cfg: Pick<Config, 'databaseUrl' | 'pgPoolMax'>): Pool
     statement_timeout: 8_000,
     application_name: 'unified-scraper-api'
   })
-  // Tanpa listener ini koneksi idle yang putus akan menjatuhkan proses.
   pool.on('error', err => console.error('[pg] idle client error:', err.message))
   return pool
 }
@@ -22,7 +21,6 @@ export function createPool(cfg: Pick<Config, 'databaseUrl' | 'pgPoolMax'>): Pool
 const DEFAULT_DIR = fileURLToPath(new URL('../../migrations', import.meta.url))
 const LOCK_ID = 727274
 
-/** Jalankan file *.sql berurutan, tiap file dalam 1 transaksi; aman dijalankan paralel (advisory lock). */
 export async function migrate(pool: Pool, dir = DEFAULT_DIR): Promise<string[]> {
   const client = await pool.connect()
   const applied: string[] = []

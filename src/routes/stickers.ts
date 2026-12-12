@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto'
 import type { FastifyPluginAsync } from 'fastify'
 import type { StickerService } from '../services/stickers.js'
 
-/** Katalog stiker (publik, hanya URL). ETag + cache singkat: buka panel stiker berulang kali nyaris tanpa trafik. */
 export const stickerRoutes: FastifyPluginAsync<{ stickers: StickerService }> = async (app, { stickers }) => {
   app.get(
     '/stickers',

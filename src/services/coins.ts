@@ -10,19 +10,15 @@ export class InsufficientCoinsError extends AppError {
 
 export interface CoinTx {
   id: number
-  /** + masuk / - keluar */
   delta: number
-  /** saldo sesudah transaksi */
   balance: number
   kind: string
   note: string
-  /** epoch ms */
   at: number
 }
 
 type Q = Pick<PoolClient, 'query'>
 
-/** Jalankan `fn` dalam satu transaksi (ROLLBACK otomatis bila gagal). */
 export async function inTx<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Promise<T> {
   const c = await pool.connect()
   try {
@@ -38,19 +34,13 @@ export async function inTx<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Pr
   }
 }
 
-/**
- * Ubah saldo + catat di buku besar. HARUS dipanggil di dalam transaksi: baris user dikunci (FOR UPDATE), jadi dua
- * transaksi bersamaan untuk satu akun berjalan bergantian dan saldo tidak bisa minus.
- * - saldo akhir < 0 -> InsufficientCoinsError (402)
- * - (user, kind, ref) sudah pernah tercatat -> null (tidak ada yang berubah; aman dipanggil ulang)
- */
 export async function postCoins(c: Q, userId: number, delta: number, kind: string, ref: string | null, note: string | null): Promise<{ balance: number } | null> {
   const { rows } = await c.query('SELECT coins FROM users WHERE id = $1 FOR UPDATE', [userId])
   if (!rows[0]) throw new NotFoundError('Akun tidak ditemukan')
   const cur = Number(rows[0].coins)
   const next = Math.min(MAX_COINS, cur + delta)
   if (next < 0) throw new InsufficientCoinsError()
-  const real = next - cur // beda dari delta bila terpotong batas saldo
+  const real = next - cur
   if (real === 0) return { balance: cur }
   const ins = await c.query(
     `INSERT INTO coin_transactions (user_id, delta, balance, kind, ref, note) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING RETURNING id`,
@@ -70,7 +60,6 @@ export class CoinService {
     return Number(rows[0].coins)
   }
 
-  /** Riwayat terbaru dulu. `before` = id transaksi terakhir yang sudah dimuat (paging). */
   async history(userId: number, limit = 30, before?: number): Promise<{ items: CoinTx[]; next: number | null }> {
     const lim = Math.max(1, Math.min(100, Math.floor(limit)))
     const { rows } = await this.pool.query(
@@ -90,7 +79,6 @@ export class CoinService {
     return { items, next: rows.length > lim ? items[items.length - 1].id : null }
   }
 
-  /** Owner: atur saldo (`balance`) atau tambah/kurangi (`delta`). Mengembalikan saldo baru; tercatat di buku besar (kind `admin`). */
   async adminAdjust(userId: number, p: { balance?: number; delta?: number }, note?: string | null): Promise<number> {
     if ([p.balance, p.delta].filter(v => v !== undefined).length !== 1) throw new ValidationError('Isi salah satu: balance atau delta')
     return inTx(this.pool, async c => {

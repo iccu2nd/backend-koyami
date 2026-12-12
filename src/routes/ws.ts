@@ -16,7 +16,6 @@ export const wsRoutes: FastifyPluginAsync<{ auth: AuthService; hub: Hub; friends
       }
     }
     hub.add(id, socket)
-    // Pesan dari app: {t:'read', peer, upTo} = pesan dari `peer` sudah tampil di layar -> tandai dibaca & beri tahu pengirim seketika.
     if (id != null) {
       socket.on('message', (raw: Buffer | ArrayBuffer | Buffer[]) => {
         const text = Array.isArray(raw) ? Buffer.concat(raw).toString() : Buffer.from(raw as ArrayBuffer).toString()
@@ -25,7 +24,6 @@ export const wsRoutes: FastifyPluginAsync<{ auth: AuthService; hub: Hub; friends
           const m = JSON.parse(text) as { t?: string; peer?: unknown; upTo?: unknown }
           if (m.t === 'read') void friends.markRead(id as number, Number(m.peer), Number(m.upTo))
         } catch {
-          /* abaikan */
         }
       })
     }

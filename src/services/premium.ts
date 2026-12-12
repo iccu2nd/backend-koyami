@@ -23,7 +23,6 @@ export class PremiumService {
     const card = patch.card ? String(patch.card) : null
     if (card && !(CARDS as readonly string[]).includes(card)) throw new ValidationError('Kartu tidak valid')
     if (!setTheme && !setFrame && !setCard) throw new ValidationError('Tidak ada perubahan')
-    // Frame juara = hadiah season, boleh dipakai tanpa Premium; yang lain khusus Premium — kecuali frame/tema yang dibeli di Shop (Coins).
     if (!active && (theme || (frame && !champ))) {
       const { rows } = await this.pool.query('SELECT owned_styles FROM users WHERE id = $1', [userId])
       const owned: string[] = rows[0]?.owned_styles ?? []

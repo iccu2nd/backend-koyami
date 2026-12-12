@@ -9,7 +9,6 @@ import { tokenMatches } from './announcements.js'
 import type { PushService } from '../services/push.js'
 import type { StickerService } from '../services/stickers.js'
 
-/** Panel admin: hanya akun owner (email di OWNER_EMAILS). Kontrol penuh data komik & user. */
 export const adminRoutes: FastifyPluginAsync<{
   auth: AuthService
   store: PgStore
@@ -24,19 +23,16 @@ export const adminRoutes: FastifyPluginAsync<{
   const guard = async (req: { headers: { authorization?: string } }) => {
     await auth.requireOwner(req.headers.authorization)
   }
-  // Pengumuman: owner (JWT) atau, bila ADMIN_TOKEN diisi, header x-admin-token (kompatibel dengan curl lama).
   const annGuard = async (req: { headers: { authorization?: string; 'x-admin-token'?: unknown } }) => {
     if (adminToken && tokenMatches(req.headers['x-admin-token'], adminToken)) return
     await auth.requireOwner(req.headers.authorization)
   }
   const strict = { rateLimit: { max: 60, timeWindow: '1 minute' } }
 
-  // ---- overview ----
   app.get('/admin/stats', { onRequest: guard, config: strict, schema: { hide: true } }, async () => {
     return { data: await store.adminStats() }
   })
 
-  // ---- series ----
   app.get<{ Querystring: { q?: string; provider?: string; page?: number; limit?: number } }>(
     '/admin/series',
     {
@@ -153,7 +149,6 @@ export const adminRoutes: FastifyPluginAsync<{
     }
   )
 
-  // ---- chapters ----
   app.patch<{
     Params: { id: number }
     Body: { title?: string; numberText?: string; number?: number | null }
@@ -209,7 +204,6 @@ export const adminRoutes: FastifyPluginAsync<{
     }
   )
 
-  // ---- users ----
   app.get<{ Querystring: { q?: string; filter?: string; sort?: string; page?: number; limit?: number } }>(
     '/admin/users',
     {
@@ -244,7 +238,6 @@ export const adminRoutes: FastifyPluginAsync<{
     }
   )
 
-  /** Moderasi: centang verified, Premium Member, blokir/buka blokir, bisukan/buka bisu, reset nama/bio. Balasan = user terbaru. */
   app.patch<{
     Params: { id: number }
     Body: { verified?: boolean; premium?: boolean; banned?: boolean; banReason?: string; muted?: boolean; muteDays?: number; muteReason?: string; clearBio?: boolean; clearName?: boolean }
@@ -286,7 +279,6 @@ export const adminRoutes: FastifyPluginAsync<{
     }
   )
 
-  /** Atur level / EXP user: kirim tepat satu dari `xp` (nilai total), `level`, atau `delta` (+/-). Balasan = user terbaru. */
   app.patch<{ Params: { id: number }; Body: { xp?: number; level?: number; delta?: number } }>(
     '/admin/users/:id/xp',
     {
@@ -319,7 +311,6 @@ export const adminRoutes: FastifyPluginAsync<{
     }
   )
 
-  // ---- global chat ----
   app.delete(
     '/admin/chat',
     { onRequest: guard, config: { rateLimit: { max: 10, timeWindow: '1 minute' } }, schema: { hide: true } },
@@ -342,7 +333,6 @@ export const adminRoutes: FastifyPluginAsync<{
     }
   )
 
-  /** Paksa keluar satu user dari semua perangkat (cabut semua token miliknya). */
   app.post<{ Params: { id: number } }>(
     '/admin/users/:id/logout',
     { onRequest: guard, config: { rateLimit: { max: 30, timeWindow: '1 minute' } }, schema: { hide: true, params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } }, required: ['id'] } } },
@@ -352,7 +342,6 @@ export const adminRoutes: FastifyPluginAsync<{
     }
   )
 
-  /** Paksa keluar SEMUA user. Akun admin pemanggil tetap masuk, kecuali `includeSelf: true`. */
   app.post<{ Body: { includeSelf?: boolean } | undefined }>(
     '/admin/logout-all',
     {
@@ -421,7 +410,6 @@ export const adminRoutes: FastifyPluginAsync<{
     }
   )
 
-  // ---- stiker komentar (hanya URL; hanya owner) ----
   app.post<{ Body: { url: string } }>(
     '/admin/stickers',
     {
@@ -435,16 +423,6 @@ export const adminRoutes: FastifyPluginAsync<{
     }
   )
 
-  app.get(
-    '/admin/stickers/check',
-    { config: { rateLimit: { max: 6, timeWindow: '1 minute' } }, schema: { hide: true } },
-    async (req, reply) => {
-      await auth.requireOwner(req.headers.authorization)
-      void reply.header('cache-control', 'no-store')
-      return { data: await stickers.check() }
-    }
-  )
-
   app.delete<{ Params: { id: number } }>(
     '/admin/stickers/:id',
     { onRequest: guard, config: strict, schema: { hide: true, params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } }, required: ['id'] } } },
@@ -454,7 +432,6 @@ export const adminRoutes: FastifyPluginAsync<{
     }
   )
 
-  // ---- laporan user (komentar & chat) ----
   app.get<{ Querystring: { kind?: 'comment' | 'chat'; page?: number; limit?: number } }>(
     '/admin/reports',
     {
@@ -493,7 +470,6 @@ export const adminRoutes: FastifyPluginAsync<{
     }
   )
 
-  // ---- push notification ----
   app.get('/admin/push', { onRequest: guard, config: strict, schema: { hide: true } }, async () => ({
     data: { configured: push.configured, settings: await store.pushSettings(), log: await store.pushLog(30) }
   }))
@@ -545,7 +521,6 @@ export const adminRoutes: FastifyPluginAsync<{
     }
   )
 
-  // ---- announcements (owner JWT, selain ADMIN_TOKEN) ----
   app.get(
     '/admin/announcements',
     { onRequest: annGuard, config: strict, schema: { hide: true } },
@@ -593,7 +568,6 @@ export const adminRoutes: FastifyPluginAsync<{
     }
   )
 
-  // ---- popup saat aplikasi dibuka (owner JWT, selain ADMIN_TOKEN) ----
   app.get(
     '/admin/popups',
     { onRequest: annGuard, config: strict, schema: { hide: true } },

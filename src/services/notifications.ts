@@ -2,41 +2,28 @@ import type { Pool } from 'pg'
 import { originsFor, type CommentOrigin } from './origins.js'
 
 interface NotificationItem {
-  /** unik per kejadian: `r<id balasan>`, `l<id komentar>:<id penyuka>` atau `f<id pengirim>` (permintaan teman yang belum dijawab) */
   id: string
   kind: 'reply' | 'like' | 'friend'
-  /** epoch ms */
   at: number
-  /** lebih baru dari `seenAt` */
   unread: boolean
-  /** `s:<id seri>` / `c:<id chapter>` — tempat komentarnya berada; kosong untuk kind `friend` */
   target: string
-  /** komentar yang dituju: reply = balasan barunya; like = komentar kita yang disukai */
   commentId: number
-  /** id komentar teratas bila `commentId` itu sebuah balasan; null bila komentar teratas */
   parentId: number | null
-  /** reply: isi balasan; like: isi komentar kita yang disukai (dipotong) */
   text: string
   actor: { id: number; username: string; displayName: string; avatarV: number }
-  /** judul/cover seri (+ chapter) tempat komentar berada; kosong bila belum ada di DB lokal */
   origin?: CommentOrigin
 }
 
 interface UnreadCount {
-  /** notif + info */
   count: number
-  /** balasan + like yang belum dibaca + permintaan teman yang belum dijawab */
   notif: number
-  /** pengumuman aktif yang belum dibaca */
   info: number
 }
 
 export type ReadKind = 'all' | 'notif' | 'info'
 
 interface NotificationPage {
-  /** epoch ms terakhir tab Aktivitas dibuka (balasan & like) */
   seenAt: number
-  /** epoch ms terakhir tab Informasi dibuka (dipakai app untuk menandai pengumuman yang belum dibaca) */
   infoSeenAt: number
   items: NotificationItem[]
 }
@@ -47,10 +34,8 @@ const snip = (s: unknown) => {
   return [...t].length > SNIPPET ? [...t].slice(0, SNIPPET).join('') + '…' : t
 }
 
-/** Balasan terhadap komentar kita (balasan di komentar teratas kita, atau balasan yang menyebut kita). */
 const REPLY_COND = `c.user_id <> $1 AND (c.reply_to_user_id = $1 OR EXISTS (SELECT 1 FROM comments p WHERE p.id = c.parent_id AND p.user_id = $1))`
 
-/** Notifikasi akun: balasan & like pada komentar kita. Pengumuman admin (tab Informasi) datang dari AnnouncementRepo. */
 export class NotificationService {
   constructor(private readonly pool: Pool) {}
 
@@ -106,7 +91,6 @@ export class NotificationService {
     }
   }
 
-  /** Jumlah belum dibaca: balasan + like + permintaan teman yang belum dijawab (tetap menyala sampai diterima / ditolak) dan pengumuman aktif (sejak `info_seen_at`). */
   async unreadCount(userId: number): Promise<UnreadCount> {
     const { rows } = await this.pool.query(
       `SELECT (
@@ -124,7 +108,6 @@ export class NotificationService {
     return { count: notif + info, notif, info }
   }
 
-  /** `notif` = tab Aktivitas, `info` = tab Informasi, `all` = keduanya (perilaku lama). */
   async markRead(userId: number, kind: ReadKind = 'all'): Promise<void> {
     const sets = [kind !== 'info' ? 'notif_seen_at = now()' : '', kind !== 'notif' ? 'info_seen_at = now()' : ''].filter(Boolean).join(', ')
     await this.pool.query(`UPDATE users SET ${sets} WHERE id = $1`, [userId])

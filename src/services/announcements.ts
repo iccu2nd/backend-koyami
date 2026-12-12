@@ -5,9 +5,7 @@ interface Announcement {
   title: string
   body: string
   url: string | null
-  /** epoch ms */
   createdAt: number
-  /** epoch ms; null = tidak kedaluwarsa */
   expiresAt: number | null
 }
 
@@ -15,7 +13,6 @@ interface NewAnnouncement {
   title: string
   body?: string
   url?: string | null
-  /** ISO-8601; kosong = tidak kedaluwarsa */
   expiresAt?: string | null
 }
 
@@ -31,7 +28,6 @@ const toAnnouncement = (r: Record<string, any>): Announcement => ({
 const COLS = 'id, title, body, url, created_at, expires_at'
 const blank = (v?: string | null) => (v && v.trim() ? v.trim() : null)
 
-/** Pengumuman untuk aplikasi. Tabel kecil, di-cache 20 detik. */
 const ACTIVE_TTL_MS = 20_000
 
 export class AnnouncementRepo {
@@ -39,7 +35,6 @@ export class AnnouncementRepo {
 
   constructor(private readonly pool: Pool) {}
 
-  /** Yang aktif & belum kedaluwarsa, terbaru dulu (tab Informasi di aplikasi). */
   async active(limit = 5): Promise<Announcement[]> {
     const hit = this.activeCache.get(limit)
     if (hit && Date.now() - hit.at < ACTIVE_TTL_MS) return hit.items

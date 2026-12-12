@@ -138,7 +138,7 @@ describe('ScraperService detail/chapter fallback', () => {
     const { svc } = make([adapter('shinigami', { fail: true }).a, adapter('lumos').a])
     await assert.rejects(svc.detail('shinigami:abc'), { code: 'UPSTREAM_ERROR' })
     await assert.rejects(svc.detail('nonsense'), { code: 'BAD_REQUEST' })
-    await assert.rejects(make([adapter('shinigami').a]).svc.detail('lumos:abc'), { code: 'BAD_REQUEST' }) // provider tidak aktif
+    await assert.rejects(make([adapter('shinigami').a]).svc.detail('lumos:abc'), { code: 'BAD_REQUEST' })
   })
 
   it('detail: data stale dipakai saat upstream gagal', async () => {

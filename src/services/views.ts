@@ -1,7 +1,6 @@
 import type { FastifyBaseLogger } from 'fastify'
 import type { ProviderKey, Store } from '../core/types.js'
 
-/** Buffer hit detail di memori, ditulis ke PostgreSQL berkala dalam 1 query (tidak membebani request). */
 export class ViewCounter {
   private readonly buf = new Map<string, { provider: ProviderKey; ref: string; n: number }>()
   private timer?: NodeJS.Timeout
@@ -34,7 +33,6 @@ export class ViewCounter {
       await this.store.addViews(rows)
     } catch (e) {
       this.log.warn({ err: (e as Error).message }, 'flush views failed')
-      // Kembalikan ke buffer supaya hit tidak hilang saat database sempat bermasalah (dibatasi agar memori aman).
       for (const r of rows) {
         const key = `${r.provider}\0${r.ref}`
         const cur = this.buf.get(key)

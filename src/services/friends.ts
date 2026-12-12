@@ -6,24 +6,19 @@ const USER_REPORT_REASONS = new Set(['spam', 'harassment', 'inappropriate', 'imp
 
 export type FriendStatus = 'self' | 'none' | 'incoming' | 'outgoing' | 'friends'
 export interface FriendState { status: FriendStatus; count: number }
-/** Pengirim push untuk permintaan pertemanan baru dan pesan pribadi (diimplementasi PushService). */
 export interface FriendRequestNotifier {
   friendRequest(userId: number, fromId: number, fromName: string): Promise<boolean>
   directMessage?(userId: number, fromId: number, fromName: string, body: string, msgId: number): Promise<boolean>
 }
 
-/** Cuplikan pesan pribadi untuk notifikasi: kartu komik yang dibagikan dan stiker diberi teks biasa. */
 export function directPreview(body: string, sticker: string | null): string {
   if (body.startsWith('koyami://komik?')) return 'Membagikan sebuah komik'
   return body.trim() || (sticker ? 'Stiker' : '')
 }
 export interface Friend {
   id: number; username: string; displayName: string; avatarV: number; unread?: number
-  /** Pesan terakhir di chat pribadi (lastAt = 0 bila belum ada pesan); lastMine = dikirim oleh pemilik daftar ini. */
   lastId?: number; lastBody?: string; lastSticker?: string | null; lastMine?: boolean; lastRead?: boolean; lastAt?: number
-  /** Online = punya koneksi WebSocket terbuka; lastSeen (epoch ms) = sekarang bila online, selain itu terakhir terlihat (0 = belum pernah tercatat). */
   online?: boolean; lastSeen?: number
-  /** true bila status online/terakhir dilihat tidak tersedia: temanmu menyembunyikannya, atau kamu sendiri menyembunyikan milikmu (timbal balik). */
   seenHidden?: boolean
 }
 export interface DirectReplyRef { id: number; mine: boolean; body: string; sticker: string | null }
@@ -94,7 +89,6 @@ export class FriendService {
     const found = await this.pool.query('SELECT username, display_name FROM users WHERE id = $1', [other])
     if (!found.rows[0]) throw new NotFoundError('Pengguna tidak ditemukan')
     const [a, b] = pair(me, other)
-    // Baris baru = permintaan baru (kirim notifikasi); baris dari pihak lain yang belum diterima = diterima sekarang.
     const ins = await this.pool.query('INSERT INTO friendships (user_a, user_b, requester) VALUES ($1, $2, $3) ON CONFLICT (user_a, user_b) DO NOTHING RETURNING 1', [a, b, me])
     if (ins.rows[0]) this.notifyRequest(me, other)
     else await this.pool.query('UPDATE friendships SET accepted = true WHERE user_a = $1 AND user_b = $2 AND requester <> $3 AND NOT accepted', [a, b, me])
@@ -102,7 +96,6 @@ export class FriendService {
     return this.state(me, other)
   }
 
-  /** Fire-and-forget: gagal kirim push tak boleh menggagalkan permintaan pertemanan. */
   private notifyRequest(from: number, to: number): void {
     if (!this.push) return
     void (async () => {
@@ -113,7 +106,6 @@ export class FriendService {
     })().catch(() => {})
   }
 
-  /** Fire-and-forget: gagal kirim push tak boleh menggagalkan pengiriman pesan. */
   private notifyMessage(from: number, to: number, preview: string, msgId: number): void {
     const push = this.push
     if (!push?.directMessage) return
@@ -125,7 +117,6 @@ export class FriendService {
     })().catch(() => {})
   }
 
-  /** Laporan pengguna lain (spam, pelecehan, dst.); satu per pelapor, laporan ulang memperbarui alasannya. */
   async reportUser(me: number, other: number, reason: unknown): Promise<void> {
     if (me === other) throw new ValidationError('Tidak bisa melaporkan diri sendiri')
     const found = await this.pool.query('SELECT 1 FROM users WHERE id = $1', [other])
@@ -137,10 +128,6 @@ export class FriendService {
     )
   }
 
-  /**
-   * Penerima sudah melihat pesan [other] sampai id [upTo] (dikirim lewat WebSocket begitu pesan tampil di layar, tanpa request HTTP).
-   * Hanya pesan yang ditujukan ke [me] yang berubah; pengirim diberi tahu seketika dengan id terbesar yang benar-benar ditandai.
-   */
   async markRead(me: number, other: number, upTo: number): Promise<void> {
     if (!Number.isSafeInteger(upTo) || upTo <= 0 || !Number.isSafeInteger(other) || other <= 0) return
     try {
@@ -150,18 +137,15 @@ export class FriendService {
         this.hub?.emit(other, { t: 'read', from: me, upTo: rows.reduce((m, r) => Math.max(m, Number(r.id)), 0) })
       }
     } catch {
-      /* pelengkap: pembaruan lewat HTTP (muat pesan) tetap menandai dibaca */
     }
   }
 
-  /** Pengguna masuk/keluar online: catat waktu terakhir terlihat (saat offline) dan beri tahu teman-temannya lewat WebSocket. */
   async presenceChanged(userId: number, online: boolean): Promise<void> {
     try {
       if (!online) await this.pool.query('UPDATE users SET last_seen_at = now() WHERE id = $1', [userId])
       const { rows } = await this.pool.query('SELECT CASE WHEN user_a = $1 THEN user_b ELSE user_a END AS friend FROM friendships WHERE accepted AND (user_a = $1 OR user_b = $1) LIMIT 500', [userId])
       for (const r of rows) this.hub?.emit(Number(r.friend), { t: 'presence', from: userId, online })
     } catch {
-      /* status online hanya pelengkap: gagal tidak boleh mengganggu koneksi */
     }
   }
 
@@ -265,7 +249,6 @@ export class FriendService {
     }
   }
 
-  /** Hapus pesan milikmu sendiri di chat pribadi (hilang untuk kedua pihak). Pesan orang lain tidak bisa dihapus. */
   async removeMessage(me: number, other: number, id: number): Promise<void> {
     const r = await this.pool.query('DELETE FROM direct_messages WHERE id = $1 AND sender = $2 AND receiver = $3', [id, me, other])
     if (!r.rowCount) throw new NotFoundError('Pesan tidak ditemukan')
@@ -273,7 +256,6 @@ export class FriendService {
     this.hub?.emit(other, { t: 'del', from: me, id })
   }
 
-  /** Id pesan terakhir milikmu yang sudah dibaca temanmu (0 = belum ada); dipakai app untuk centang "dibaca". */
   async readUpTo(me: number, other: number): Promise<number> {
     await this.requireFriend(me, other)
     const { rows } = await this.pool.query('SELECT COALESCE(max(id), 0)::bigint AS n FROM direct_messages WHERE sender = $1 AND receiver = $2 AND read', [me, other])

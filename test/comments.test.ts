@@ -88,7 +88,7 @@ function fakePool() {
         if (i >= 0) {
           const id = rows[i].id
           rows.splice(i, 1)
-          for (let j = rows.length - 1; j >= 0; j--) if (rows[j].parent_id === id) rows.splice(j, 1) // ON DELETE CASCADE
+          for (let j = rows.length - 1; j >= 0; j--) if (rows[j].parent_id === id) rows.splice(j, 1)
         }
         return { rowCount: i >= 0 ? 1 : 0, rows: [] }
       }
@@ -115,7 +115,7 @@ test('komentar: tambah, daftar terbaru dulu + paginasi, hapus hanya milik sendir
   assert.equal(page2.hasMore, false)
   assert.deepEqual(page2.items.map(i => i.body), ['pertama'])
 
-  await assert.rejects(svc.remove(2, a.id), /tidak ditemukan/) // bukan penulisnya
+  await assert.rejects(svc.remove(2, a.id), /tidak ditemukan/)
   await svc.remove(1, a.id)
 })
 
@@ -125,9 +125,9 @@ test('balasan: menempel ke komentar teratas, "membalas" hanya untuk balasan, daf
   const top = await svc.add(1, t, 'komentar')
   const r1 = await svc.add(2, t, 'balasan langsung', top.id)
   assert.equal(r1.parentId, top.id)
-  assert.equal(r1.replyTo, '') // membalas komentar teratas: tanpa label
+  assert.equal(r1.replyTo, '')
   const r2 = await svc.add(1, t, 'balas si andi', r1.id)
-  assert.equal(r2.parentId, top.id) // tetap 1 tingkat
+  assert.equal(r2.parentId, top.id)
   assert.equal(r2.replyTo, 'Andi S')
 
   await assert.rejects(svc.add(1, 's:lumos:lain', 'x', top.id), /halaman yang sama/)
@@ -159,7 +159,6 @@ test('riwayat komentar: hanya milik sendiri (termasuk balasan), terbaru dulu, me
   assert.equal(p2.hasMore, false)
   assert.deepEqual(p2.items.map(i => i.body), ['satu'])
   assert.deepEqual((await svc.mine(99)).items, [])
-  // profil orang lain: myVote mengikuti pemirsa, bukan pemilik komentar
   await svc.vote(2, p1.items[0].id, 1)
   assert.equal((await svc.mine(1, 1, undefined, 2)).items[0].myVote, 1)
   assert.equal((await svc.mine(1, 1, undefined, null)).items[0].myVote, 0)
@@ -170,10 +169,10 @@ test('like/dislike: satu suara per pengguna, bisa ganti & batal, myVote sesuai p
   const svc = new CommentService(pool as any)
   const c = await svc.add(1, 's:lumos:seri-1', 'halo')
   assert.deepEqual(await svc.vote(2, c.id, 1), { likes: 1, dislikes: 0, myVote: 1 })
-  assert.deepEqual(await svc.vote(2, c.id, 1), { likes: 1, dislikes: 0, myVote: 1 }) // tidak ganda
+  assert.deepEqual(await svc.vote(2, c.id, 1), { likes: 1, dislikes: 0, myVote: 1 })
   assert.deepEqual(await svc.vote(1, c.id, -1), { likes: 1, dislikes: 1, myVote: -1 })
-  assert.deepEqual(await svc.vote(2, c.id, -1), { likes: 0, dislikes: 2, myVote: -1 }) // ganti suara
-  assert.deepEqual(await svc.vote(2, c.id, 0), { likes: 0, dislikes: 1, myVote: 0 }) // batal
+  assert.deepEqual(await svc.vote(2, c.id, -1), { likes: 0, dislikes: 2, myVote: -1 })
+  assert.deepEqual(await svc.vote(2, c.id, 0), { likes: 0, dislikes: 1, myVote: 0 })
   await svc.vote(2, c.id, 1)
   const asAndi = (await svc.list('s:lumos:seri-1', 20, undefined, 2)).items[0]
   const asAnon = (await svc.list('s:lumos:seri-1', 20)).items[0]
@@ -187,10 +186,10 @@ test('XP dari like: hanya untuk like orang lain, sekali per penyuka', async () =
   const awards: any[] = []
   const xp = { award: async (...a: any[]) => (awards.push(a), 1) } as any
   const svc = new CommentService(fakePool() as any, xp)
-  const c = await svc.add(1, 's:lumos:seri-1', 'halo') // komentar -> XP komentar untuk penulis
+  const c = await svc.add(1, 's:lumos:seri-1', 'halo')
   await svc.vote(2, c.id, 1)
-  await svc.vote(1, c.id, 1) // like komentar sendiri: tanpa XP
-  await svc.vote(2, c.id, -1) // dislike: tanpa XP
+  await svc.vote(1, c.id, 1)
+  await svc.vote(2, c.id, -1)
   assert.deepEqual(awards, [[1, 'comment', String(c.id)], [1, 'liked', `${c.id}:2`]])
 })
 
@@ -212,9 +211,7 @@ test('kurva level: awal murah, makin tinggi makin mahal, konsisten dengan levelF
   assert.equal(levelFor(total).level, 10)
   assert.equal(levelFor(total - 1).level, 9)
   assert.equal(levelFor(-5).level, 1)
-  // aktivitas ringan sudah cukup untuk naik cepat di awal: 4 chapter (40 XP) = level 2; level 10 = 235 XP; Lv.50 ≈ 6.100 XP
   assert.equal(levelFor(XP_RULES.read.xp).level, 2)
-  // makin tinggi makin berat tapi tidak melonjak: Lv.50→51 = 300 XP, Lv.500 ≈ 950 XP/level
   assert.equal(levelCost(50), 300)
   for (let l = 50; l < 2000; l += 50) assert.ok(levelCost(l + 50) > levelCost(l))
   assert.ok(levelCost(500) < 1000 && levelCost(10000) < 5000)
@@ -225,20 +222,20 @@ test('XpService: ledger (sekali per ref + batas harian) dan validasi laporan dar
   let granted = true
   const svc = new XpService({ query: async (_sql: string, p: any[]) => (calls.push(p), { rows: granted ? [{ id: p[0] }] : [] }) } as any)
   assert.equal(await svc.report(7, 'read', 'lumos:bab-1'), XP_RULES.read.xp)
-  assert.deepEqual(calls[0], [7]) // hari baca dicatat dulu (untuk streak)
+  assert.deepEqual(calls[0], [7])
   assert.deepEqual(calls[1].slice(0, 3), [7, 'read', 'lumos:bab-1'])
-  assert.deepEqual(calls[1].slice(3), [XP_RULES.read.xp, XP_RULES.read.perDay, premiumXp(XP_RULES.read.xp)]) // parameter terakhir = XP untuk Premium aktif
+  assert.deepEqual(calls[1].slice(3), [XP_RULES.read.xp, XP_RULES.read.perDay, premiumXp(XP_RULES.read.xp)])
   const prem = new XpService({ query: async () => ({ rows: [{ gained: premiumXp(XP_RULES.read.xp) }] }) } as any)
   assert.equal(await prem.award(7, 'read', 'lumos:bab-2'), 15, 'XP yang dikembalikan = yang benar-benar dicatat server (Premium lebih besar)')
   granted = false
   const before = calls.length
-  assert.equal(await svc.report(7, 'read', 'lumos:bab-1'), 0) // sudah pernah / kuota habis
+  assert.equal(await svc.report(7, 'read', 'lumos:bab-1'), 0)
   assert.equal(calls.length - before, 2, 'streak tetap dicatat walau XP 0')
   granted = true
   await svc.report(7, 'daily', undefined)
-  assert.ok(calls.some(c => /^\d{4}-\d{2}-\d{2}$/.test(String(c[2])))) // ref XP = tanggal WIB
+  assert.ok(calls.some(c => /^\d{4}-\d{2}-\d{2}$/.test(String(c[2]))))
   assert.ok(calls.some(c => c[2] === 'daily' && c[1] === 2), 'buka harian juga memberi Coins')
-  await assert.rejects(svc.report(7, 'comment', 'x:y'), /tidak valid/) // jenis server-only ditolak
+  await assert.rejects(svc.report(7, 'comment', 'x:y'), /tidak valid/)
   await assert.rejects(svc.report(7, 'read', 'tanpa titik dua'), /Referensi/)
   await assert.rejects(svc.report(7, 'bookmark', undefined), /Referensi/)
 })
@@ -259,7 +256,6 @@ test('Coins chapter: acak 3–5 per chapter selesai dibaca, tanpa batas harian, 
   assert.ok(p[1] >= 3 && p[1] <= 5)
   assert.equal(p[4], CHAPTER_COIN_MIN_SECS)
   assert.equal(p[5], Math.ceil(p[1] * 1.5), 'Premium = x1,5 dari lemparan yang sama')
-  // `read` (mulai membaca) tidak lagi memberi Coins chapter
   const before = calls.length
   await svc.reportFull(7, 'read', 'lumos:bab-2')
   assert.ok(calls.slice(before).every(c => !/'chapter'/.test(c.sql)))
@@ -268,18 +264,15 @@ test('Coins chapter: acak 3–5 per chapter selesai dibaca, tanpa batas harian, 
 })
 
 test('jendela season: 60 hari sejak 1 Des 2026 00.00 WIB, lalu season berikutnya', () => {
-  // 10 Des 2026 10.00 WIB -> season 1 (mulai 1 Des 00.00 WIB = 30 Nov 17:00 UTC)
   const w = seasonWindow(Date.parse('2026-12-10T03:00:00Z'))
   assert.equal(w.season, 1)
   assert.equal(w.startDay, '2026-12-01')
   assert.equal(new Date(w.startAt).toISOString(), '2026-11-30T17:00:00.000Z')
   assert.equal(new Date(w.endAt).toISOString(), '2027-01-29T17:00:00.000Z')
-  // 30 Jan 00.00 WIB tepat = awal season 2; semenit sebelumnya masih season 1
   assert.deepEqual([seasonWindow(Date.parse('2027-01-29T17:00:00Z')).season, seasonWindow(Date.parse('2027-01-29T17:00:00Z')).startDay], [2, '2027-01-30'])
   assert.equal(seasonWindow(Date.parse('2027-01-29T16:59:00Z')).season, 1)
   assert.equal(seasonWindow(Date.parse('2027-03-30T16:59:00Z')).season, 2)
-  assert.equal(seasonWindow(Date.parse('2027-03-30T17:00:00Z')).startDay, '2027-03-31') // season 3
-  // sebelum season 1 dimulai tetap jatuh ke season 1
+  assert.equal(seasonWindow(Date.parse('2027-03-30T17:00:00Z')).startDay, '2027-03-31')
   assert.equal(seasonWindow(Date.parse('2026-11-18T03:00:00Z')).season, 1)
 })
 
@@ -298,10 +291,10 @@ test('leaderboard: urutan, tanpa email bocor, posisi sendiri di luar limit', asy
   assert.equal(board.season, 1)
   assert.match(calls[0].sql, /banned_at IS NULL/)
   assert.equal(board.total, 120)
-  assert.deepEqual(board.items.map(i => [i.rank, i.id, i.weekXp]), [[1, 7, 90], [2, 3, 80]]) // baris ke-77 hanya untuk `me`
+  assert.deepEqual(board.items.map(i => [i.rank, i.id, i.weekXp]), [[1, 7, 90], [2, 3, 80]])
   assert.deepEqual(board.me, { rank: 77, weekXp: 5, xp: 40 })
-  assert.deepEqual(board.items.map(i => [i.xp, i.level]), [[40, 2], [40, 2]]) // total XP + level ikut dikirim
-  assert.ok(board.items[0].isOwner && !board.items[0].verified) // owner tapi centang disembunyikan
+  assert.deepEqual(board.items.map(i => [i.xp, i.level]), [[40, 2], [40, 2]])
+  assert.ok(board.items[0].isOwner && !board.items[0].verified)
   assert.ok(board.items[1].premium)
   assert.ok(!JSON.stringify(board).includes('@'))
   const anon = await new XpService(pool as never).leaderboard(null, 2)
@@ -329,20 +322,14 @@ test('leaderboard scope=all: urut total XP (level), tanpa reset, posisi sendiri 
   assert.deepEqual(board.me, { rank: 19, weekXp: 0, xp: 20 })
 })
 
-
 test('streakOf: berturut-turut, masih hidup bila baru kemarin, putus bila lebih lama', () => {
-  const now = Date.parse('2026-11-25T02:00:00Z') // 25 Nov 09.00 WIB
+  const now = Date.parse('2026-11-25T02:00:00Z')
   assert.deepEqual(streakOf([], now), { current: 0, readToday: false })
   assert.deepEqual(streakOf(['2026-11-25', '2026-11-24', '2026-11-23'], now), { current: 3, readToday: true })
-  // belum baca hari ini, tapi kemarin & sebelumnya baca -> streak masih hidup
   assert.deepEqual(streakOf(['2026-11-24', '2026-11-23'], now), { current: 2, readToday: false })
-  // lompat satu hari -> hanya runtutan terakhir
   assert.deepEqual(streakOf(['2026-11-25', '2026-11-23', '2026-11-22'], now), { current: 1, readToday: true })
-  // terakhir baca 2 hari lalu -> putus
   assert.deepEqual(streakOf(['2026-11-23', '2026-11-22'], now), { current: 0, readToday: false })
-  // duplikat & urutan acak tidak masalah
   assert.deepEqual(streakOf(['2026-11-23', '2026-11-25', '2026-11-24', '2026-11-24'], now), { current: 3, readToday: true })
-  // hari WIB: 23.30 UTC tanggal 24 sudah 06.30 WIB tanggal 25
   assert.deepEqual(streakOf(['2026-11-24'], Date.parse('2026-11-24T23:30:00Z')), { current: 1, readToday: false })
   assert.deepEqual(streakOf(['2026-11-25'], Date.parse('2026-11-24T23:30:00Z')), { current: 1, readToday: true })
 })

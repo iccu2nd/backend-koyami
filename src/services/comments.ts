@@ -10,19 +10,13 @@ interface CommentItem {
   id: number
   body: string
   createdAt: number
-  /** id komentar teratas bila ini balasan; null bila komentar teratas */
   parentId: number | null
-  /** nama yang dibalas (hanya bila membalas sebuah balasan); '' bila tidak ada */
   replyTo: string
   likes: number
   dislikes: number
-  /** suara pemirsa: 1 = like, -1 = dislike, 0 = belum memilih */
   myVote: number
-  /** jumlah balasan (hanya relevan untuk komentar teratas) */
   replyCount: number
-  /** URL stiker (https) bila komentar ini memuat stiker; null bila tidak */
   sticker: string | null
-  /** `topRank`: 1-3 bila penulis juara papan XP season (tag emas/perak/perunggu); tidak ada = bukan juara */
   user: { id: number; username: string; displayName: string; avatarV: number; level: number; verified: boolean; isOwner: boolean; premium: boolean; frame: string; topRank?: number }
 }
 
@@ -44,7 +38,6 @@ const toItem = (r: any, ownerEmails: string[] = []): CommentItem => {
   }
 }
 
-/** Kolom komentar + penulis + jumlah like/dislike/balasan + suara pemirsa (`viewer` = placeholder id pemirsa, mis. '$4'). */
 const select = (viewer: string) => `SELECT c.id, c.target, c.body, c.sticker_url, c.created_at, c.parent_id, u.id AS uid, u.username, u.email, u.display_name, u.xp, u.verified, ${isPremiumSql('u')} AS premium, u.frame, u.owned_styles, u.verified_hidden,
                 CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS avatar_v,
                 COALESCE(NULLIF(ru.display_name, ''), ru.username) AS reply_to_name,
@@ -54,10 +47,8 @@ const select = (viewer: string) => `SELECT c.id, c.target, c.body, c.sticker_url
                 (SELECT count(*)::int FROM comments r WHERE r.parent_id = c.id) AS reply_count
                 FROM comments c JOIN users u ON u.id = c.user_id LEFT JOIN users ru ON ru.id = c.reply_to_user_id`
 
-/** Komentar milik sendiri: sama seperti CommentItem + `target` (s:… / c:…) supaya app tahu di mana komentar itu ditulis. */
 interface MyCommentItem extends CommentItem {
   target: string
-  /** judul/cover seri (+ nomor chapter) dari DB lokal; kosong bila seri belum pernah disimpan -> app mencari sendiri */
   origin?: CommentOrigin
 }
 
@@ -69,18 +60,12 @@ interface VoteResult {
   myVote: number
 }
 
-/** Pengirim push untuk balasan komentar (diimplementasi PushService). */
 export interface CommentReplyNotifier {
   commentReply(userId: number, fromName: string, body: string, target: string, commentId: number): Promise<boolean>
 }
 
-/** Batas kiriman per akun: mencegah banjir komentar walau IP berganti-ganti (rate limit per IP saja tidak cukup). */
 const MAX_COMMENTS_PER_MINUTE = 6
 
-/**
- * Komentar per target (seri / chapter): terbaru dulu, paginasi keyset (`before` = id terakhir yang sudah dimuat).
- * Balasan 1 tingkat: selalu menempel ke komentar teratas (urut lama → baru). Like/dislike per pengguna.
- */
 export class CommentService {
   constructor(
     private readonly pool: Pool,
@@ -93,7 +78,6 @@ export class CommentService {
     return toItem(r, this.ownerEmails)
   }
 
-  /** Komentar teratas. `total` = semua komentar + balasan (untuk judul); `hasMore` = masih ada halaman berikutnya. */
   async list(target: unknown, limit = 20, before?: number, viewer: number | null = null): Promise<{ total: number; hasMore: boolean; items: CommentItem[] }> {
     const t = checkTarget(target)
     const n = clampLimit(limit)
@@ -104,7 +88,6 @@ export class CommentService {
     return { total: total.rows[0]?.n ?? 0, hasMore: items.rows.length > n, items: await withTopRank(this.xp, items.rows.slice(0, n).map(r => this.item(r))) }
   }
 
-  /** Balasan sebuah komentar teratas, lama → baru; lanjut dengan `after` = id balasan terakhir yang sudah dimuat. */
   async replies(parentId: number, limit = 20, after = 0, viewer: number | null = null): Promise<{ total: number; hasMore: boolean; items: CommentItem[] }> {
     const n = clampLimit(limit)
     const [items, total] = await Promise.all([
@@ -114,20 +97,14 @@ export class CommentService {
     return { total: total.rows[0]?.n ?? 0, hasMore: items.rows.length > n, items: await withTopRank(this.xp, items.rows.slice(0, n).map(r => this.item(r))) }
   }
 
-  /**
-   * Kirim komentar, atau balasan bila `replyToId` diisi. Membalas sebuah balasan tetap menempel ke komentar teratasnya
-   * dan menyimpan siapa yang dibalas (tampil sebagai "Membalas …").
-   */
   async add(userId: number, target: unknown, body: unknown, replyToId?: number | null, stickerId?: number | null): Promise<CommentItem> {
     const t = checkTarget(target)
-    // Stiker dipilih dari katalog lewat id; URL yang disimpan diambil dari katalog (klien tidak bisa menyelipkan URL sendiri).
     let stickerUrl: string | null = null
     if (stickerId != null) {
       const { rows: sr } = await this.pool.query('SELECT url FROM stickers WHERE id = $1', [stickerId])
       if (!sr[0]) throw new ValidationError('Stiker tidak ditemukan')
       stickerUrl = String(sr[0].url)
     }
-    // Komentar berisi stiker boleh tanpa teks.
     const text = stickerUrl && !String(body ?? '').trim() ? '' : cleanComment(body)
     const recent = await this.pool.query("SELECT count(*)::int AS n FROM comments WHERE user_id = $1 AND created_at > now() - interval '60 seconds'", [userId])
     if (Number(recent.rows[0]?.n ?? 0) >= MAX_COMMENTS_PER_MINUTE) throw new AppError(429, 'RATE_LIMITED', 'Terlalu cepat, tunggu sebentar sebelum berkomentar lagi')
@@ -154,7 +131,6 @@ export class CommentService {
     return item
   }
 
-  /** Push ke penulis komentar yang dibalas, dan ke pemilik komentar teratas bila yang dibalas sebuah balasan (sama seperti tab Aktivitas). Gagal kirim tak boleh menggagalkan komentar. */
   private async notifyReply(item: CommentItem, target: string, from: number, repliedAuthor: number, parentId: number | null, replyToUser: number | null): Promise<void> {
     try {
       const to = new Set<number>([repliedAuthor])
@@ -168,14 +144,12 @@ export class CommentService {
     } catch {}
   }
 
-  /** Laporan komentar oleh pengguna; satu laporan per pelapor per komentar, ikut terhapus bersama komentarnya. */
   async report(userId: number, id: number): Promise<void> {
     const found = await this.pool.query('SELECT 1 FROM comments WHERE id = $1', [id])
     if (!found.rowCount) throw new NotFoundError('Komentar tidak ditemukan')
     await this.pool.query('INSERT INTO comment_reports (comment_id, reporter_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [id, userId])
   }
 
-  /** Like (1), dislike (-1), atau batalkan (0). Penulis dapat XP kecil saat disukai orang lain. */
   async vote(userId: number, id: number, value: unknown): Promise<VoteResult> {
     if (value !== 1 && value !== -1 && value !== 0) throw new ValidationError('Suara harus 1, -1, atau 0')
     const { rows: cr } = await this.pool.query('SELECT user_id FROM comments WHERE id = $1', [id])
@@ -188,7 +162,6 @@ export class CommentService {
     return { likes: Number(rows[0]?.likes ?? 0), dislikes: Number(rows[0]?.dislikes ?? 0), myVote: value }
   }
 
-  /** Komentar & balasan milik `userId` (riwayat sendiri, atau profil orang lain bila `viewer` = pemirsa), terbaru dulu; lanjut dengan `before` = id terakhir yang sudah dimuat. */
   async mine(userId: number, limit = 20, before?: number, viewer: number | null = userId): Promise<{ total: number; hasMore: boolean; items: MyCommentItem[] }> {
     const n = clampLimit(limit)
     const [items, total] = await Promise.all([
@@ -201,7 +174,6 @@ export class CommentService {
     return { total: total.rows[0]?.n ?? 0, hasMore: items.rows.length > n, items: await withTopRank(this.xp, page) }
   }
 
-  /** Hanya penulis yang bisa menghapus komentarnya (balasan & suara ikut terhapus). */
   async remove(userId: number, id: number): Promise<void> {
     const { rowCount } = await this.pool.query('DELETE FROM comments WHERE id = $1 AND user_id = $2', [id, userId])
     if (!rowCount) throw new NotFoundError('Komentar tidak ditemukan')

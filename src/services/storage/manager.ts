@@ -153,7 +153,6 @@ export class StorageManager implements StorageGuard {
     return result
   }
 
-  /** Pertama kali setelah upgrade (belum pernah), tiap 14 hari, dan tiap 24 jam selama tekanan storage level warning ke atas. */
   private async shouldCompact(level: StorageLevel): Promise<boolean> {
     const last = await this.monitor.events(1, 'compact').then(r => r[0] ?? null).catch(() => undefined)
     if (last === undefined) return false

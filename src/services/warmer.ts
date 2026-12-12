@@ -4,12 +4,6 @@ import type { ProviderKey, Store } from '../core/types.js'
 import type { StorageGuard } from './storage/policy.js'
 import type { ScraperService } from './scraper.js'
 
-/**
- * Tugas latar berkala:
- *  1. ambil "latest" tiap provider -> cache hangat + tabel series/genres terisi
- *  2. perkaya beberapa seri tanpa genre (mis. Lumos, yang list-nya tidak memuat genre) lewat halaman detail
- *  3. bersihkan data view lama
- */
 export class Warmer {
   private timer?: NodeJS.Timeout
   private crawlTimer?: NodeJS.Timeout
@@ -26,7 +20,6 @@ export class Warmer {
       intervalMs: number
       enrich: number
       maintainEvery?: number
-      /** Seri yang `latestChapter`-nya berubah di daftar latest langsung diambil ulang (memicu push chapter baru). */
       watchNew?: boolean
       crawl?: { pages: number; catalogPages?: number; genrePages?: number; size: number; firstDelayMs: number; everyMs: number; enrich: number; seeds: string[] }
     },
@@ -56,14 +49,6 @@ export class Warmer {
     this.crawlTimer.unref()
   }
 
-  /**
-   * Isi DB dalam-dalam supaya filter genre berisi banyak seri dari semua sumber:
-   *  - tiap provider: halaman latest 1..N (berhenti saat kosong) -> semua seri + genre dari list tersimpan
-   *  - seed pencarian per nama genre (provider tanpa halaman genre native) -> seri ber-tag genre itu
-   *  - Lumos: browse native per genre dasar, beberapa halaman
-   *  - perkaya detail seri yang belum punya genre (Shinigami/Lumos list tanpa genre)
-   * Pelan & berurutan (jeda antar request) supaya upstream tidak terbebani.
-   */
   async crawl() {
     const c = this.cfg.crawl
     if (!c) return
@@ -87,14 +72,13 @@ export class Warmer {
         if (n === 0) break
         await pause()
       }
-      // Katalog LENGKAP (bukan hanya yang baru update): semua seri + genre-nya masuk DB, jadi filter genre & pencarian lokal berisi seluruh isi provider.
       const seenIds = new Set<string>()
       for (let page = 1; page <= (light ? Math.min(c.catalogPages ?? 0, 10) : c.catalogPages ?? 0) && !this.stopped; page++) {
         const ids = await this.svc.catalogPage(provider, page, c.size).catch(() => [] as string[])
         const fresh = ids.filter(id => !seenIds.has(id))
         fresh.forEach(id => seenIds.add(id))
         saved += fresh.length
-        if (!fresh.length) break // habis, atau situs mengulang halaman terakhir
+        if (!fresh.length) break
         await pause()
       }
       for (const q of seeds) {
@@ -103,7 +87,6 @@ export class Warmer {
         await pause()
       }
     }
-    // Semua genre yang dikenal (DB + daftar genre provider), bukan hanya seed dasar; halaman genre native (Lumos/Kiryuu) ditarik live ke DB.
     const known = light ? [] : ((await this.svc.genres().catch(() => null))?.data ?? []).map(g => g.slug)
     const genreSlugs = [...new Set([...seeds.map(s => s.replace(/[^a-z0-9]+/g, '-')), ...known])]
     for (const slug of genreSlugs) {
@@ -113,7 +96,6 @@ export class Warmer {
         await pause()
       }
     }
-    // Detail untuk seri tanpa genre: 4 worker paralel.
     try {
       const queue = enrichLimit > 0 ? await this.store.needingDetail(enrichLimit) : []
       await Promise.all(
@@ -129,7 +111,6 @@ export class Warmer {
     this.log.info({ saved }, 'catalog crawl done')
   }
 
-  /** Daftar yang diminta app saat dibuka (limit 12 & 6 = persis query Home/Explore) dipanaskan terus -> request pertama user selalu kena cache. */
   private async warmLists() {
     const jobs: Array<[string, () => Promise<unknown>]> = [
       ['latest', () => this.svc.latest({ page: 1, limit: 12 })],
@@ -139,7 +120,6 @@ export class Warmer {
       ['genres', () => this.svc.genres()]
     ]
     const results = await Promise.all(jobs.map(([name, fn]) => fn().catch(e => (this.log.warn({ name, err: (e as Error).message }, 'warm list failed'), null))))
-    // Detail seri teratas ikut dipanaskan (refreshDetail tidak menghitung hit) -> app yang prefetch detail dilayani dari cache.
     const ids = new Set<string>()
     for (const r of results.slice(0, 4) as Array<{ data?: Array<{ id: string }> } | null>) r?.data?.slice(0, 8).forEach(s => ids.add(s.id))
     const queue = [...ids]
@@ -150,14 +130,12 @@ export class Warmer {
             const { provider, ref } = parseId(id)
             await this.svc.refreshDetail(provider, ref)
           } catch {
-            /* detail gagal tidak menghentikan warm */
           }
         }
       })
     )
   }
 
-  /** Bandingkan `latestChapter` dengan putaran sebelumnya; yang berubah diambil ulang (force) supaya chapter baru tersimpan & ter-push. Putaran pertama hanya mencatat. */
   private async watch(items?: Array<{ id: string; latestChapter: string | null }>) {
     for (const s of items ?? []) {
       if (this.stopped) return
@@ -168,13 +146,11 @@ export class Warmer {
         const { provider, ref } = parseId(s.id)
         await this.svc.refreshDetail(provider, ref, true)
       } catch {
-        /* gagal = dicoba lagi di perubahan berikutnya */
       }
     }
     if (this.seen.size > 2000) this.seen.clear()
   }
 
-  /** Genre dasar halaman 1 (query yang sama dengan pill Home) — dijalankan tiap putaran agar pill Home selalu cache-hit. */
   private async warmGenres() {
     for (const slug of ['action', 'romance', 'fantasy', 'comedy', 'drama', 'isekai', 'adventure', 'horror']) {
       if (this.stopped) return
@@ -185,9 +161,7 @@ export class Warmer {
   async run() {
     this.runs++
     await this.warmLists()
-    // Genre pill Home: tiap 2 putaran supaya cache tetap panas tanpa membanjiri upstream.
     if ((this.runs - 1) % 2 === 0) await this.warmGenres()
-    // Pemeliharaan (enrich detail + prune) cukup tiap beberapa putaran.
     if ((this.runs - 1) % (this.cfg.maintainEvery ?? 1) !== 0) return
     for (const provider of this.providers) {
       const r = await this.svc.latest({ page: 1, limit: 20, provider }).catch(e => (this.log.warn({ provider, err: (e as Error).message }, 'warm latest failed'), null))
