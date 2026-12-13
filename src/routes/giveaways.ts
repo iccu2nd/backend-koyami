@@ -15,7 +15,7 @@ export const giveawayRoutes: FastifyPluginAsync<{ auth: AuthService; chat: ChatS
     {
       schema: {
         tags: ['chat'],
-        summary: 'Bagi-bagi Coins di Global Chat (khusus Premium)',
+        summary: 'Bagi-bagi Coins di Global Chat (khusus Koyami Plus)',
         description:
           'Coins `total` langsung dipotong dan kartu giveaway tampil di chat. `mode`: `equal` = dibagi rata, `rank` = pengambil pertama dapat paling banyak lalu menurun. Sisa yang tidak diambil dalam 24 jam dikembalikan ke pengirim.',
         body: {
@@ -34,7 +34,7 @@ export const giveawayRoutes: FastifyPluginAsync<{ auth: AuthService; chat: ChatS
     async (req, reply) => {
       const user = await auth.me(req.headers.authorization)
       assertNotMuted(user)
-      if (!user.premium) throw new AppError(403, 'PREMIUM_REQUIRED', 'Giveaway khusus pengguna Premium')
+      if (!user.premium) throw new AppError(403, 'PREMIUM_REQUIRED', 'Giveaway khusus pengguna Koyami Plus')
       void reply.header('cache-control', 'no-store')
       const b = req.body as { total: number; winners: number; mode: string; message?: string }
       const made = await giveaways.create(user.id, b)

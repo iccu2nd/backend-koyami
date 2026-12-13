@@ -27,7 +27,7 @@ export const shopRoutes: FastifyPluginAsync<{ auth: AuthService; shop: ShopServi
         summary: 'Beli item dengan Coins',
         description:
           'Harga ditetapkan server. Saldo tidak cukup → `402 INSUFFICIENT_COINS`; frame/tema yang sudah dimiliki → `409`; item tidak ada/nonaktif → `404`. ' +
-          'Kirim `requestId` unik per tap (8–64 karakter) supaya retry/tap ganda tidak menagih dua kali (balasan `duplicate: true`). Respons memuat `user` terbaru (saldo, Premium, frame/tema).',
+          'Kirim `requestId` unik per tap (8–64 karakter) supaya retry/tap ganda tidak menagih dua kali (balasan `duplicate: true`). Respons memuat `user` terbaru (saldo, Koyami Plus, frame/tema).',
         body: {
           type: 'object',
           required: ['itemId'],

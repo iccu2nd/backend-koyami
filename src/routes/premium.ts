@@ -10,7 +10,7 @@ export const premiumRoutes: FastifyPluginAsync<{ auth: AuthService; premium: Pre
     {
       schema: {
         tags: ['premium'],
-        summary: 'Tema dan frame avatar ("" = bawaan). Mengubah ke nilai baru khusus Premium.',
+        summary: 'Tema dan frame avatar ("" = bawaan). Mengubah ke nilai baru khusus Koyami Plus.',
         body: {
           type: 'object',
           properties: { theme: { type: ['string', 'null'], maxLength: 20 }, frame: { type: ['string', 'null'], maxLength: 20 }, card: { type: ['string', 'null'], maxLength: 20 } }

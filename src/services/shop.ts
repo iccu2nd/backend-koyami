@@ -110,7 +110,7 @@ export class ShopService {
         if (dup.rows[0]) return { duplicate: true, balance: Number(u.rows[0].coins), item }
       }
       if (item.owned) throw new ConflictError('Kamu sudah memiliki item ini')
-      if (item.kind === 'premium' && u.rows[0].premium === true) throw new ConflictError('Akunmu sudah Premium permanen')
+      if (item.kind === 'premium' && u.rows[0].premium === true) throw new ConflictError('Akunmu sudah Koyami Plus permanen')
       let payload: Record<string, unknown>
       try {
         payload = checkPayload(item.kind, item.payload)

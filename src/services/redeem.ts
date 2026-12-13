@@ -56,7 +56,7 @@ export class RedeemService {
   async create(p: NewCode) {
     const code = normalize(p.code ?? '') || randomBytes(5).toString('hex').toUpperCase()
     if (!/^[A-Z0-9-]{4,32}$/.test(code)) throw new ValidationError('Kode 4 sampai 32 karakter: huruf, angka, atau tanda hubung')
-    if (p.rewardType === 'premium' && p.rewardAmount > 365) throw new ValidationError('Premium maksimal 365 hari')
+    if (p.rewardType === 'premium' && p.rewardAmount > 365) throw new ValidationError('Koyami Plus maksimal 365 hari')
     const { rows } = await this.pool.query(
       `INSERT INTO redeem_codes (code, reward_type, reward_amount, max_uses, expires_at)
        VALUES ($1, $2, $3, $4, now() + make_interval(days => $5::int)) ON CONFLICT (code) DO NOTHING RETURNING *`,

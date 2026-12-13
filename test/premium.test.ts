@@ -11,7 +11,7 @@ test('bonus XP premium dibulatkan ke atas', () => {
 test('tampilan profil: mengubah khusus Premium, mengosongkan boleh siapa saja, id tak dikenal ditolak', async () => {
   const calls: any[] = []
   const svc = new PremiumService({ async query(_s: string, p: any[]) { calls.push(p); return { rows: [] } } } as any)
-  await assert.rejects(svc.setStyle(1, false, { frame: 'gold' }), /khusus Premium/)
+  await assert.rejects(svc.setStyle(1, false, { frame: 'gold' }), /khusus Koyami Plus/)
   await svc.setStyle(1, false, { frame: '', theme: null })
   await svc.setStyle(1, true, { frame: 'neon' })
   assert.deepEqual(calls.at(-1), [1, false, null, true, 'neon'])
@@ -31,7 +31,7 @@ test('frame juara season: bukan Premium boleh memakai bila memang juara; peringk
   assert.deepEqual(calls.at(-1), [1, false, null, true, 'champ3'])
   await svc.setStyle(1, false, { frame: 'champ2' })
   await assert.rejects(svc.setStyle(1, false, { frame: 'champ1' }), /hadiah juara/)
-  await assert.rejects(svc.setStyle(1, false, { frame: 'gold' }), /khusus Premium/)
+  await assert.rejects(svc.setStyle(1, false, { frame: 'gold' }), /khusus Koyami Plus/)
   const none = new PremiumService({ async query() { return { rows: [{ best: null }] } } } as any)
   await assert.rejects(none.setStyle(1, true, { frame: 'champ3' }), /hadiah juara/)
 })

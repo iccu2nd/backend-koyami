@@ -26,7 +26,7 @@ export class PremiumService {
     if (!active && (theme || (frame && !champ))) {
       const { rows } = await this.pool.query('SELECT owned_styles FROM users WHERE id = $1', [userId])
       const owned: string[] = rows[0]?.owned_styles ?? []
-      if ((theme && !owned.includes(`theme:${theme}`)) || (frame && !champ && !owned.includes(`frame:${frame}`))) throw new AppError(403, 'PREMIUM_REQUIRED', 'Fitur ini khusus Premium atau item yang dibeli di Shop')
+      if ((theme && !owned.includes(`theme:${theme}`)) || (frame && !champ && !owned.includes(`frame:${frame}`))) throw new AppError(403, 'PREMIUM_REQUIRED', 'Fitur ini khusus Koyami Plus atau item yang dibeli di Shop')
     }
     if (frame && champ) {
       const { rows } = await this.pool.query('SELECT min(rank)::int AS best FROM season_winners WHERE user_id = $1', [userId])

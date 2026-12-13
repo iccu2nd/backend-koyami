@@ -104,7 +104,7 @@ export class EventService {
     if (!title) throw new ValidationError('Judul tidak boleh kosong')
     const streak = p.streakDays ?? 0
     if (streak > p.days) throw new ValidationError('Streak tidak boleh lebih dari durasi event')
-    if (p.rewardType === 'premium' && p.rewardAmount > 365) throw new ValidationError('Premium maksimal 365 hari')
+    if (p.rewardType === 'premium' && p.rewardAmount > 365) throw new ValidationError('Koyami Plus maksimal 365 hari')
     // Berakhir jam 23.59 WIB pada hari terakhir (durasi 1 = sampai malam ini).
     const endsAt = new Date((Math.floor((Date.now() + WIB_MS) / DAY_MS) + p.days) * DAY_MS - WIB_MS - 1000)
     const { rows } = await this.pool.query(
