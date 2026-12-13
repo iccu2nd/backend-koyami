@@ -35,6 +35,36 @@ export const chatRoutes: FastifyPluginAsync<{ auth: AuthService; chat: ChatServi
     }
   )
 
+  app.get(
+    '/chat/pin',
+    { schema: { tags: ['chat'], summary: 'Pesan yang disematkan di Global Chat (`null` bila tidak ada). Publik.' }, config: limit(240) },
+    async (_req, reply) => {
+      void reply.header('cache-control', 'no-store')
+      return { data: await chat.getPin() }
+    }
+  )
+
+  app.put(
+    '/chat/:id/pin',
+    { schema: { tags: ['chat'], summary: 'Sematkan pesan (menggantikan yang lama) — hanya owner', params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } } } }, config: limit(30) },
+    async (req, reply) => {
+      const user = await auth.me(req.headers.authorization)
+      void reply.header('cache-control', 'no-store')
+      return { data: await chat.pin(user.id, user.isOwner, (req.params as { id: number }).id) }
+    }
+  )
+
+  app.delete(
+    '/chat/pin',
+    { schema: { tags: ['chat'], summary: 'Lepas pesan tersemat — hanya owner' }, config: limit(30) },
+    async (req, reply) => {
+      const user = await auth.me(req.headers.authorization)
+      await chat.unpin(user.isOwner)
+      void reply.header('cache-control', 'no-store')
+      return { data: { ok: true } }
+    }
+  )
+
   app.post(
     '/chat/:id/report',
     { schema: { tags: ['chat'], summary: 'Laporkan pesan orang lain — wajib login', params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } } } }, config: limit(20) },

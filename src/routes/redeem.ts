@@ -40,6 +40,8 @@ export const redeemRoutes: FastifyPluginAsync<{ auth: AuthService; redeem: Redee
     }
   }, async (req, reply) => reply.code(201).send({ data: await redeem.create(req.body) }))
 
+  app.get<{ Params: { id: number } }>('/admin/redeem/:id/uses', { onRequest: owner, config: limit(30), schema: { hide: true, params } }, async req => ({ data: await redeem.uses(req.params.id) }))
+
   app.delete<{ Params: { id: number } }>('/admin/redeem/:id', { onRequest: owner, config: limit(20), schema: { hide: true, params } }, async req => {
     if (!(await redeem.remove(req.params.id))) throw new NotFoundError('Kode tidak ditemukan')
     return { data: { deleted: true } }

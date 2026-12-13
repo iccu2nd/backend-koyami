@@ -6,6 +6,7 @@ function fakePool() {
   const rows: { id: number; user_id: number; body: string; created_at: Date; reply_to?: number | null; reply_user?: string | null; reply_body?: string | null; reply_user_id?: number | null; sticker_url?: string | null }[] = []
   const users: Record<number, any> = { 1: { username: 'budi', xp: 100, email: 'own@x.id' }, 2: { username: 'andi', display_name: 'Andi S' } }
   const reports = new Set<string>()
+  let pin: any = null
   let seq = 0
   let now = 1_700_000_000_000
   const join = (c: any) => ({ id: c.id, body: c.body, sticker_url: c.sticker_url, created_at: c.created_at, reply_to: c.reply_to, reply_user: c.reply_user, reply_body: c.reply_body, reply_uid: c.reply_user_id, uid: c.user_id, username: users[c.user_id].username, email: users[c.user_id].email,
@@ -31,6 +32,10 @@ function fakePool() {
         if (i >= 0) rows.splice(i, 1)
         return { rowCount: i >= 0 ? 1 : 0, rows: [] }
       }
+      if (sql.startsWith('INSERT INTO chat_pin')) { pin = { message_id: p[0], body: p[1], sticker_url: p[2], user_id: p[3], user_name: p[4], pinned_at: new Date(now) }; return { rows: [] } }
+      if (sql.startsWith('SELECT message_id, body, sticker_url')) return { rows: pin ? [pin] : [] }
+      if (sql.startsWith('DELETE FROM chat_pin WHERE id')) { pin = null; return { rows: [] } }
+      if (sql.startsWith('DELETE FROM chat_pin WHERE message_id')) { if (pin && pin.message_id === p[0]) pin = null; return { rows: [] } }
       if (sql.startsWith('SELECT 1 FROM chat_messages')) return { rowCount: rows.filter(r => r.id === p[0]).length, rows: [] }
       if (sql.startsWith('INSERT INTO chat_reports')) { reports.add(`${p[0]}:${p[1]}`); return { rows: [] } }
       if (sql.includes('WHERE m.id = $1')) return { rows: rows.filter(r => r.id === p[0]).map(join) }
@@ -133,4 +138,26 @@ test('chat: stiker tanpa teks boleh, stiker tak dikenal ditolak', async () => {
   assert.equal(m.body, '')
   await assert.rejects(() => svc.add(1, '', null, 8), /Stiker/)
   await assert.rejects(() => svc.add(1, ''), /kosong/)
+})
+
+test('chat: hanya owner boleh menyematkan; sematan tetap ada walau pesan terpangkas, hilang bila pesannya dihapus', async () => {
+  const pool = fakePool()
+  const svc = new ChatService(pool as any)
+  const a = await svc.add(2, 'aturan chat: sopan ya')
+  assert.equal(await svc.getPin(), null)
+  await assert.rejects(svc.pin(2, false, a.id), /owner/)
+  await assert.rejects(svc.pin(1, true, 9999), /tidak ditemukan/)
+  const p = await svc.pin(1, true, a.id)
+  assert.equal(p.messageId, a.id)
+  assert.equal(p.body, 'aturan chat: sopan ya')
+  assert.equal(p.userName, 'Andi S')
+  const b = await svc.add(1, 'pesan lain')
+  await svc.pin(1, true, b.id)
+  assert.equal((await svc.getPin())?.messageId, b.id)
+  await assert.rejects(svc.unpin(false), /owner/)
+  await svc.remove(1, true, b.id)
+  assert.equal(await svc.getPin(), null)
+  await svc.pin(1, true, a.id)
+  await svc.unpin(true)
+  assert.equal(await svc.getPin(), null)
 })

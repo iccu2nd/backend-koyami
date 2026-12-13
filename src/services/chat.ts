@@ -13,6 +13,15 @@ const LIST_TTL_MS = 5_000
 
 const QUOTE_LEN = 120
 
+export interface ChatPin {
+  messageId: number
+  body: string
+  sticker: string | null
+  userId: number
+  userName: string
+  pinnedAt: number
+}
+
 export interface ChatReplyRef {
   id: number
   userName: string
@@ -158,6 +167,44 @@ export class ChatService {
     return item
   }
 
+  /** Pesan tersemat saat ini (atau null). Salinan, jadi tetap ada walau pesan aslinya sudah dipangkas. */
+  async getPin(): Promise<ChatPin | null> {
+    const { rows } = await this.pool.query('SELECT message_id, body, sticker_url, user_id, user_name, pinned_at FROM chat_pin WHERE id = 1')
+    const r = rows[0]
+    if (!r) return null
+    return {
+      messageId: Number(r.message_id),
+      body: String(r.body ?? ''),
+      sticker: r.sticker_url ? String(r.sticker_url) : null,
+      userId: Number(r.user_id ?? 0),
+      userName: String(r.user_name ?? ''),
+      pinnedAt: new Date(r.pinned_at).getTime()
+    }
+  }
+
+  /** Sematkan pesan (menggantikan yang lama). Hanya owner. */
+  async pin(userId: number, isOwner: boolean, id: number): Promise<ChatPin> {
+    if (!isOwner) throw new AppError(403, 'FORBIDDEN', 'Hanya owner yang boleh menyematkan pesan')
+    const { rows } = await this.pool.query(`${SELECT} WHERE m.id = $1`, [id])
+    if (!rows[0]) throw new NotFoundError('Pesan tidak ditemukan')
+    const it = this.item(rows[0])
+    const body = it.body || (rows[0].giveaway_id != null ? 'Bagi-bagi Coins' : '')
+    await this.pool.query(
+      `INSERT INTO chat_pin (id, message_id, body, sticker_url, user_id, user_name, pinned_by, pinned_at)
+       VALUES (1, $1, $2, $3, $4, $5, $6, now())
+       ON CONFLICT (id) DO UPDATE SET message_id = $1, body = $2, sticker_url = $3, user_id = $4, user_name = $5, pinned_by = $6, pinned_at = now()`,
+      [it.id, body, it.sticker, it.user.id, it.user.displayName || it.user.username, userId]
+    )
+    this.notify()
+    return (await this.getPin()) as ChatPin
+  }
+
+  async unpin(isOwner: boolean): Promise<void> {
+    if (!isOwner) throw new AppError(403, 'FORBIDDEN', 'Hanya owner yang boleh melepas sematan')
+    await this.pool.query('DELETE FROM chat_pin WHERE id = 1')
+    this.notify()
+  }
+
   async report(userId: number, id: number): Promise<void> {
     const found = await this.pool.query('SELECT 1 FROM chat_messages WHERE id = $1', [id])
     if (!found.rowCount) throw new NotFoundError('Pesan tidak ditemukan')
@@ -167,6 +214,7 @@ export class ChatService {
   async remove(userId: number, isOwner: boolean, id: number): Promise<void> {
     const r = await this.pool.query('DELETE FROM chat_messages WHERE id = $1 AND ($2::boolean OR user_id = $3)', [id, isOwner, userId])
     if (!r.rowCount) throw new NotFoundError('Pesan tidak ditemukan')
+    await this.pool.query('DELETE FROM chat_pin WHERE message_id = $1', [id]).catch(() => {})
     this.notify()
   }
 }

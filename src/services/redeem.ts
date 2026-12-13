@@ -66,6 +66,17 @@ export class RedeemService {
     return toCode(rows[0])
   }
 
+  /** Siapa saja yang sudah memakai satu kode (terbaru dulu). */
+  async uses(id: number) {
+    const { rows } = await this.pool.query(
+      `SELECT u.id, u.username, COALESCE(u.display_name, '') AS display_name, r.used_at
+         FROM redeem_uses r JOIN users u ON u.id = r.user_id
+        WHERE r.code_id = $1 ORDER BY r.used_at DESC LIMIT 200`,
+      [id]
+    )
+    return rows.map((r: Record<string, any>) => ({ userId: Number(r.id), username: String(r.username), displayName: String(r.display_name), usedAt: new Date(r.used_at).getTime() }))
+  }
+
   async remove(id: number): Promise<boolean> {
     const r = await this.pool.query('DELETE FROM redeem_codes WHERE id = $1', [id])
     return (r.rowCount ?? 0) > 0
