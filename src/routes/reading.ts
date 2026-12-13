@@ -42,15 +42,16 @@ export const readingRoutes: FastifyPluginAsync<{ auth: AuthService; reading: Rea
         summary: 'Komik yang dibaca seorang pengguna (publik, terbaru dulu)',
         description: 'Tiap item memuat chapter terakhir dan jumlah chapter dibaca. Paginasi: kirim `before` = `readAt` item terakhir yang sudah dimuat.',
         params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } } },
-        querystring: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 50, default: 30 }, before: { type: 'integer', minimum: 1 } } }
+        querystring: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 50, default: 30 }, before: { type: 'integer', minimum: 1 }, asPublic: { type: 'boolean' } } }
       },
       config: limit(90)
     },
     async (req, reply) => {
-      const q = req.query as { limit?: number; before?: number }
+      const q = req.query as { limit?: number; before?: number; asPublic?: boolean }
       void reply.header('cache-control', 'no-store')
       const id = (req.params as { id: number }).id
-      const own = req.headers.authorization ? await auth.me(req.headers.authorization).then(u => u.id === id).catch(() => false) : false
+      // asPublic = pratinjau profil: perlakukan pemilik seperti pengunjung (daftar yang disembunyikan tetap kosong)
+      const own = !q.asPublic && req.headers.authorization ? await auth.me(req.headers.authorization).then(u => u.id === id).catch(() => false) : false
       return { data: await reading.list(id, q.limit ?? 30, q.before, own) }
     }
   )
