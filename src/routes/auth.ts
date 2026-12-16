@@ -77,14 +77,14 @@ export const authRoutes: FastifyPluginAsync<{ auth: AuthService; storage?: Stora
     {
       schema: {
         tags: ['auth'],
-        summary: 'Ubah nama tampilan, bio, username (cooldown 7 hari), dan pengaturan privasi (verifiedHidden, readingHidden, favoritesHidden, lastSeenHidden)',
-        body: { type: 'object', properties: { displayName: { type: ['string', 'null'], maxLength: 200 }, username: { type: ['string', 'null'], maxLength: 60 }, bio: { type: ['string', 'null'], maxLength: 600 }, verifiedHidden: { type: 'boolean' }, readingHidden: { type: 'boolean' }, favoritesHidden: { type: 'boolean' }, lastSeenHidden: { type: 'boolean' } } }
+        summary: 'Ubah nama tampilan, bio, username (cooldown 7 hari), dan pengaturan privasi (verifiedHidden, readingHidden, favoritesHidden, lastSeenHidden), dan gender (male/female, kosong = hapus)',
+        body: { type: 'object', properties: { displayName: { type: ['string', 'null'], maxLength: 200 }, username: { type: ['string', 'null'], maxLength: 60 }, bio: { type: ['string', 'null'], maxLength: 600 }, verifiedHidden: { type: 'boolean' }, readingHidden: { type: 'boolean' }, favoritesHidden: { type: 'boolean' }, lastSeenHidden: { type: 'boolean' }, gender: { type: ['string', 'null'], maxLength: 10 } } }
       },
       config: limit(10)
     },
     async (req, reply) => {
       const user = await auth.me(req.headers.authorization)
-        const b = (req.body ?? {}) as { displayName?: string | null; username?: string | null; bio?: string | null; verifiedHidden?: boolean; readingHidden?: boolean; favoritesHidden?: boolean; lastSeenHidden?: boolean }
+        const b = (req.body ?? {}) as { displayName?: string | null; username?: string | null; bio?: string | null; verifiedHidden?: boolean; readingHidden?: boolean; favoritesHidden?: boolean; lastSeenHidden?: boolean; gender?: string | null }
       reply200(reply)
       return { data: await auth.updateProfile(user.id, b) }
     }
