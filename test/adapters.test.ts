@@ -222,7 +222,7 @@ describe('shinigami catalog', () => {
 })
 
 describe('kiryuu (scraping HTML)', () => {
-  const B = 'https://v7.kiryuu.to'
+  const B = 'https://v8.kiryuu.to'
   const card = (slug: string, title: string) => `<a href="${B}/manga/${slug}/" class="flex"><img src="${B}/wp-content/uploads/${slug}.png" alt="${title}"><div><h3>${title}</h3><p>Sinopsis ${title}</p></div></a>`
   const home = `<html><script>hx-post="${B}/wp-admin/admin-ajax.php?nonce=26aeda56eb&#038;action=search"</script>
     <a href="${B}/manga/popular-x/"><img src="${B}/p.png"><h3>Popular X</h3></a>

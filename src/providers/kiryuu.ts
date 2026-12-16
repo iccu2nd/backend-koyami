@@ -3,7 +3,7 @@ import { cid, isoDate, memo, numOrNull, pathSegment, sid, slugify, splitOnce } f
 import type { BrowseOptions, ChapterContent, ChapterSummary, ProviderAdapter, SeriesDetail, SeriesStatus, SeriesSummary } from '../core/types.js'
 
 const KEY = 'kiryuu'
-const BASE = (process.env.KIRYUU_BASE || 'https://v7.kiryuu.to').replace(/\/+$/, '')
+const BASE = (process.env.KIRYUU_BASE || 'https://v8.kiryuu.to').replace(/\/+$/, '')
 const UA = process.env.KIRYUU_UA || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36'
 const COOKIE = process.env.KIRYUU_COOKIE || ''
 const TIMEOUT_MS = 8000
