@@ -21,6 +21,15 @@ export class Cache {
   private static readonly L1_MAX = 400
   private static readonly L1_MAX_AGE_MS = 30_000
 
+  private lastWarn = 0
+
+  /** Saat Redis menolak (kuota habis), cukup satu baris log per menit. */
+  private warn(e: unknown, key: string, what: string) {
+    if (Date.now() - this.lastWarn < 60_000) return
+    this.lastWarn = Date.now()
+    this.log.warn({ err: (e as Error).message, key }, what)
+  }
+
   constructor(
     private readonly kv: KV | null,
     private readonly log: FastifyBaseLogger
@@ -75,7 +84,7 @@ export class Cache {
       const raw = await this.kv.get(key)
       return raw ? (JSON.parse(raw) as Envelope<T>) : null
     } catch (e) {
-      this.log.warn({ err: (e as Error).message, key }, 'cache read failed')
+      this.warn(e, key, 'cache read failed')
       return null
     }
   }
@@ -94,7 +103,7 @@ export class Cache {
     try {
       await this.kv.set(key, JSON.stringify(env), 'PX', ttl.fresh + ttl.stale)
     } catch (e) {
-      this.log.warn({ err: (e as Error).message, key }, 'cache write failed')
+      this.warn(e, key, 'cache write failed')
     }
   }
 }

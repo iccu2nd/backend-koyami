@@ -25,7 +25,7 @@ export interface FinalizeResult {
   notified: number
 }
 
-const TICK_MS = 10 * 60_000
+const TICK_MS = 60 * 60_000
 const FIRST_TICK_MS = 30_000
 const RETRY_WINDOW = '3 days'
 export const MIN_PARTICIPANT_XP = 50

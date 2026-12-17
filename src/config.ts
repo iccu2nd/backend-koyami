@@ -37,7 +37,7 @@ export const config = {
     limitBytes: positive(env.STORAGE_LIMIT_MB, 200) * 1_000_000,
     thresholds: { notice: 0.7, warning: 0.8, high: 0.9, critical: 0.95 },
     sampleTtlMs: 30_000,
-    checkEveryMs: min(1),
+    checkEveryMs: min(60),
     routineEveryMs: hour(6),
     pressureEveryMs: min(30),
     cronSecret: env.CRON_SECRET ?? '',
@@ -62,17 +62,17 @@ export const config = {
   primaryTimeoutMs: 10000,
   warmer: {
     enabled: true,
-    intervalMs: min(5),
-    enrich: 20,
+    intervalMs: min(30),
+    enrich: 5,
     maintainEvery: 4,
-    crawl: { pages: 15, catalogPages: 120, genrePages: 4, size: 50, firstDelayMs: 20_000, everyMs: hour(24), enrich: 40, seeds: ['action', 'adventure', 'comedy', 'drama', 'fantasy', 'horror', 'isekai', 'martial arts', 'mystery', 'romance', 'school life', 'sci-fi', 'slice of life', 'supernatural'] }
+    crawl: { pages: 3, catalogPages: 5, genrePages: 1, size: 30, firstDelayMs: min(10), everyMs: hour(72), enrich: 10, seeds: ['action', 'adventure', 'comedy', 'drama', 'fantasy', 'horror', 'isekai', 'martial arts', 'mystery', 'romance', 'school life', 'sci-fi', 'slice of life', 'supernatural'] }
   },
   ttl: {
     search: { fresh: min(5), stale: hour(1) },
-    latest: { fresh: min(3), stale: hour(1) },
-    detail: { fresh: min(20), stale: hour(24 * 7) },
+    latest: { fresh: min(10), stale: hour(1) },
+    detail: { fresh: hour(2), stale: hour(24 * 7) },
     chapter: { fresh: hour(6), stale: hour(24 * 7) },
-    db: { fresh: min(2), stale: hour(1) },
+    db: { fresh: min(10), stale: hour(1) },
     genres: { fresh: min(15), stale: hour(2) }
   }
 }
