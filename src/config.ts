@@ -20,6 +20,7 @@ export const config = {
   databaseUrl: env.DATABASE_URL ?? 'postgres://scraper:scraper@localhost:5432/scraper',
   redisUrl: env.REDIS_URL ?? 'redis://localhost:6379',
   adminToken: env.ADMIN_TOKEN ?? '',
+  downloadQuota: { limit: Math.floor(positive(env.DL_QUOTA_LIMIT, 20)), period: ['day', 'week', 'month'].includes(env.DL_QUOTA_PERIOD ?? '') ? (env.DL_QUOTA_PERIOD as string) : 'day' },
   telegram: {
     token: (env.TELEGRAM_BOT_TOKEN ?? '').trim().replace(/^["']|["']$/g, '').replace(/^bot(?=\d+:)/i, ''),
     backupEveryMs: Number(env.TELEGRAM_BACKUP_HOURS ?? 12) * 3_600_000,

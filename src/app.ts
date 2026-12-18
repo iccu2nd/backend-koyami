@@ -20,6 +20,8 @@ import { giveawayRoutes } from './routes/giveaways.js'
 import { eventRoutes } from './routes/events.js'
 import { EventService } from './services/events.js'
 import { redeemRoutes } from './routes/redeem.js'
+import { downloadRoutes } from './routes/downloads.js'
+import { DownloadQuotaService } from './services/downloadQuota.js'
 import { RedeemService } from './services/redeem.js'
 import { coinRoutes } from './routes/coins.js'
 import { friendRoutes } from './routes/friends.js'
@@ -219,6 +221,7 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
       await v1.register(giveawayRoutes, { auth, chat, giveaways })
       await v1.register(eventRoutes, { auth, events: new EventService(pool) })
       await v1.register(redeemRoutes, { auth, redeem: new RedeemService(pool) })
+      await v1.register(downloadRoutes, { auth, quota: new DownloadQuotaService(pool) })
       await v1.register(xpRoutes, { auth, xp })
       await v1.register(coinRoutes, { auth, coins })
       await v1.register(friendRoutes, { auth, friends })
