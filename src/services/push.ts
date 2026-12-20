@@ -143,6 +143,20 @@ export class PushService {
     return true
   }
 
+  async chatMention(userId: number, fromName: string, body: string, msgId: number): Promise<boolean> {
+    if (!this.configured) return false
+    const st = await this.settings()
+    if (!st.enabled) return false
+    const m = await this.init()
+    if (!m) return false
+    await m.send({
+      topic: `u_${userId}`,
+      data: { type: 'chatmention', name: fromName.slice(0, 40), body: body.replace(/\s+/g, ' ').slice(0, 120), msgId: String(msgId) },
+      android: { priority: 'high', ttl: 3600 * 1000 }
+    })
+    return true
+  }
+
   async commentReply(userId: number, fromName: string, body: string, target: string, commentId: number): Promise<boolean> {
     if (!this.configured) return false
     const st = await this.settings()

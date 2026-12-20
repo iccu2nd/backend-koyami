@@ -57,6 +57,20 @@ export function cleanChat(raw: unknown, allowEmpty = false): string {
 
 export interface ChatReplyNotifier {
   chatReply(userId: number, fromName: string, body: string, msgId: number): Promise<boolean>
+  chatMention?(userId: number, fromName: string, body: string, msgId: number): Promise<boolean>
+}
+
+const MAX_MENTIONS = 5
+const MENTION_RE = /(?<![A-Za-z0-9@])@([A-Za-z0-9]{3,20})(?![A-Za-z0-9])/g
+
+/** Username yang disebut dengan @ di dalam pesan (huruf kecil, unik, maks. MAX_MENTIONS). Aturannya sama dengan USERNAME_RE. */
+export function extractMentions(text: string): string[] {
+  const out = new Set<string>()
+  for (const m of text.matchAll(MENTION_RE)) {
+    out.add(m[1].toLowerCase())
+    if (out.size >= MAX_MENTIONS) break
+  }
+  return [...out]
 }
 
 export class ChatService {
@@ -164,7 +178,20 @@ export class ChatService {
     if (reply && reply.userId > 0 && reply.userId !== userId) {
       void this.push?.chatReply(reply.userId, item.user.displayName || item.user.username, item.body || 'Stiker', item.id).catch(() => {})
     }
+    const names = extractMentions(text)
+    if (names.length && this.push?.chatMention) void this.notifyMentions(userId, names, reply?.userId ?? 0, item).catch(() => {})
     return item
+  }
+
+  /** Kirim notifikasi ke akun yang disebut. Diri sendiri dan yang sudah diberi tahu lewat balasan dilewati. */
+  private async notifyMentions(fromId: number, names: string[], replyUserId: number, item: ChatItem): Promise<void> {
+    const { rows } = await this.pool.query('SELECT id FROM users WHERE lower(username) = ANY($1::text[]) AND id <> $2 LIMIT $3', [names, fromId, MAX_MENTIONS])
+    const from = item.user.displayName || item.user.username
+    for (const r of rows) {
+      const uid = Number(r.id)
+      if (uid === replyUserId) continue
+      await this.push?.chatMention?.(uid, from, item.body || 'Stiker', item.id).catch(() => {})
+    }
   }
 
   /** Pesan tersemat saat ini (atau null). Salinan, jadi tetap ada walau pesan aslinya sudah dipangkas. */

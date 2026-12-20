@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CHAT_KEEP, ChatService, cleanChat } from '../src/services/chat.js'
+import { CHAT_KEEP, ChatService, cleanChat, extractMentions } from '../src/services/chat.js'
 
 function fakePool() {
   const rows: { id: number; user_id: number; body: string; created_at: Date; reply_to?: number | null; reply_user?: string | null; reply_body?: string | null; reply_user_id?: number | null; sticker_url?: string | null }[] = []
@@ -36,6 +36,10 @@ function fakePool() {
       if (sql.startsWith('SELECT message_id, body, sticker_url')) return { rows: pin ? [pin] : [] }
       if (sql.startsWith('DELETE FROM chat_pin WHERE id')) { pin = null; return { rows: [] } }
       if (sql.startsWith('DELETE FROM chat_pin WHERE message_id')) { if (pin && pin.message_id === p[0]) pin = null; return { rows: [] } }
+      if (sql.includes('lower(username) = ANY')) {
+        const names: string[] = p[0]
+        return { rows: Object.entries(users).filter(([id, u]) => Number(id) !== p[1] && names.includes(String(u.username).toLowerCase())).map(([id]) => ({ id: Number(id) })) }
+      }
       if (sql.startsWith('SELECT 1 FROM chat_messages')) return { rowCount: rows.filter(r => r.id === p[0]).length, rows: [] }
       if (sql.startsWith('INSERT INTO chat_reports')) { reports.add(`${p[0]}:${p[1]}`); return { rows: [] } }
       if (sql.includes('WHERE m.id = $1')) return { rows: rows.filter(r => r.id === p[0]).map(join) }
@@ -160,4 +164,29 @@ test('chat: hanya owner boleh menyematkan; sematan tetap ada walau pesan terpang
   await svc.pin(1, true, a.id)
   await svc.unpin(true)
   assert.equal(await svc.getPin(), null)
+})
+
+test('chat: extractMentions membaca @username, abaikan email dan duplikat, maks. 5', () => {
+  assert.deepEqual(extractMentions('halo @Budi dan @andi, @budi lagi'), ['budi', 'andi'])
+  assert.deepEqual(extractMentions('kirim ke a@budi.id atau @@andi atau @ab'), [])
+  assert.deepEqual(extractMentions('@aaa @bbb @ccc @ddd @eee @fff'), ['aaa', 'bbb', 'ccc', 'ddd', 'eee'])
+})
+
+test('chat: mention mengirim notifikasi ke akun yang disebut, bukan diri sendiri dan bukan yang dibalas', async () => {
+  const pool = fakePool()
+  const sent: [number, string, string][] = []
+  const push = {
+    chatReply: async () => true,
+    chatMention: async (uid: number, from: string, body: string) => { sent.push([uid, from, body]); return true }
+  }
+  const svc = new ChatService(pool as any, [], undefined, push as any)
+  await svc.add(2, 'hai @andi @budi')
+  await new Promise(r => setTimeout(r, 0))
+  assert.deepEqual(sent, [[1, 'Andi S', 'hai @andi @budi']])
+  sent.length = 0
+  pool.tick(11_000)
+  const first = await svc.add(1, 'pesan awal')
+  await svc.add(2, '@budi balasan', first.id)
+  await new Promise(r => setTimeout(r, 0))
+  assert.deepEqual(sent, [])
 })
