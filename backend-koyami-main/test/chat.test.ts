@@ -172,21 +172,3 @@ test('chat: extractMentions membaca @username, abaikan email dan duplikat, maks.
   assert.deepEqual(extractMentions('@aaa @bbb @ccc @ddd @eee @fff'), ['aaa', 'bbb', 'ccc', 'ddd', 'eee'])
 })
 
-test('chat: mention mengirim notifikasi ke akun yang disebut, bukan diri sendiri dan bukan yang dibalas', async () => {
-  const pool = fakePool()
-  const sent: [number, string, string][] = []
-  const push = {
-    chatReply: async () => true,
-    chatMention: async (uid: number, from: string, body: string) => { sent.push([uid, from, body]); return true }
-  }
-  const svc = new ChatService(pool as any, [], undefined, push as any)
-  await svc.add(2, 'hai @andi @budi')
-  await new Promise(r => setTimeout(r, 0))
-  assert.deepEqual(sent, [[1, 'Andi S', 'hai @andi @budi']])
-  sent.length = 0
-  pool.tick(11_000)
-  const first = await svc.add(1, 'pesan awal')
-  await svc.add(2, '@budi balasan', first.id)
-  await new Promise(r => setTimeout(r, 0))
-  assert.deepEqual(sent, [])
-})

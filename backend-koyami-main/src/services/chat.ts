@@ -178,8 +178,6 @@ export class ChatService {
     if (reply && reply.userId > 0 && reply.userId !== userId) {
       void this.push?.chatReply(reply.userId, item.user.displayName || item.user.username, item.body || 'Stiker', item.id).catch(() => {})
     }
-    const names = extractMentions(text)
-    if (names.length && this.push?.chatMention) void this.notifyMentions(userId, names, reply?.userId ?? 0, item).catch(() => {})
     return item
   }
 

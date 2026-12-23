@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { Pool } from 'pg'
-import { tokenMatches } from '../src/routes/announcements.js'
+import { tokenMatches } from '../src/routes/campaigns.js'
 import { AnnouncementRepo } from '../src/services/announcements.js'
 
 function fakePool(reply: { rows?: Record<string, unknown>[]; rowCount?: number | null } = {}) {

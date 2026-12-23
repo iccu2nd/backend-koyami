@@ -1,8 +1,10 @@
 import type { FastifyPluginAsync } from 'fastify'
 import type { ProviderKey, SortKey } from '../core/types.js'
 import type { ScraperService } from '../services/scraper.js'
-import { Q, R, envelope } from './schemas.js'
+import { Q, R, envelope, idParam } from './schemas.js'
+import type { AuthService } from '../services/auth.js'
 
+// ===== catalog =====
 interface Paged {
   page: number
   limit: number
@@ -147,6 +149,73 @@ export const catalogRoutes: FastifyPluginAsync<{ svc: ScraperService }> = async 
     async (req, reply) => {
       const genres = [...new Set((req.query.genres ?? '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean))].slice(0, 6)
       return reply.headers(publicCache(60)).send(await svc.browse({ ...req.query, genres }))
+    }
+  )
+}
+
+// ===== series =====
+const seriesCache = (seconds: number, edge = seconds) => ({
+  'cache-control': `public, max-age=${seconds}, s-maxage=${edge}, stale-while-revalidate=${Math.max(edge * 10, 600)}`
+})
+
+const NO_STORE = { 'cache-control': 'no-store' }
+const wantsRefresh = (q: unknown) => (q as { refresh?: string } | undefined)?.refresh === '1'
+
+export const seriesRoutes: FastifyPluginAsync<{ svc: ScraperService; auth: AuthService }> = async (app, { svc, auth }) => {
+  const seriesId = idParam('Id seri unified, mis. "shinigami:<uuid>", "lumos:<slug>", "kiryuu:<slug>"')
+
+  app.get<{ Params: { id: string } }>(
+    '/series/:id',
+    {
+      schema: {
+        tags: ['series'],
+        summary: 'Detail seri + daftar chapter',
+        description: 'Jika provider asal gagal, otomatis dialihkan ke provider lain yang memiliki judul sama (`meta.fallback = true`).',
+        params: seriesId,
+        response: R.detail
+      }
+    },
+    async (req, reply) => {
+      const refresh = wantsRefresh(req.query)
+      return reply.headers(refresh ? NO_STORE : seriesCache(300, 60)).send(await svc.detail(req.params.id, refresh))
+    }
+  )
+
+  app.get<{ Params: { id: string } }>(
+    '/chapters/:id',
+    {
+      schema: {
+        tags: ['chapters'],
+        summary: 'Gambar chapter',
+        description:
+          'Id chapter diambil dari `chapters[].id`. Jika provider gagal, dicarikan chapter bernomor sama di provider lain. ' +
+          'Unduh gambar dengan header `imageHeaders`.',
+        params: idParam('Id chapter unified, mis. "shinigami:<uuid>", "lumos:<slug>:<chapter-slug>", "kiryuu:<slug>:<chapter-slug>"'),
+        response: R.chapter
+      }
+    },
+    async (req, reply) => {
+      const refresh = wantsRefresh(req.query)
+      return reply.headers(refresh ? NO_STORE : seriesCache(900, 3600)).send(await svc.chapter(req.params.id, refresh))
+    }
+  )
+
+  app.post<{ Params: { id: string }; Body: { seriesId: string } }>(
+    '/chapters/:id/broken',
+    {
+      schema: {
+        tags: ['chapters'],
+        summary: 'Laporkan chapter tanpa gambar / gagal dimuat — wajib login',
+        params: idParam('Id chapter unified'),
+        body: { type: 'object', required: ['seriesId'], properties: { seriesId: { type: 'string', maxLength: 330 } } }
+      },
+      config: { rateLimit: { max: 60, timeWindow: '1 minute' } }
+    },
+    async (req, reply) => {
+      await auth.me(req.headers.authorization)
+      await svc.markBroken(req.params.id, req.body.seriesId)
+      void reply.header('cache-control', 'no-store')
+      return { data: { ok: true } }
     }
   )
 }

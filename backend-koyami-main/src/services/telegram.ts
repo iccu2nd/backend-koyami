@@ -34,7 +34,7 @@ const HELP = [
 
 const MAX_PART = 45 * 1024 * 1024
 const onOff = (s?: string) => (s === 'on' || s === '1' || s === 'ya' ? true : s === 'off' || s === '0' || s === 'tidak' ? false : undefined)
-const userLine = (u: any) => `#${u.id} @${u.username}${u.displayName ? ` (${u.displayName})` : ''} xp ${u.xp}${u.isOwner ? ' owner' : ''}${u.banned || u.bannedAt ? ' BAN' : ''}${u.premium ? ' premium' : ''}${u.verified ? ' verif' : ''}`
+const userLine = (u: any) => `#${u.id} ${u.displayName || 'Pengguna'} xp ${u.xp}${u.isOwner ? ' owner' : ''}${u.banned || u.bannedAt ? ' BAN' : ''}${u.premium ? ' premium' : ''}${u.verified ? ' verif' : ''}`
 
 export class TelegramBot {
   private running = false

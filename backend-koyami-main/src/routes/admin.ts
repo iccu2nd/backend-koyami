@@ -5,7 +5,7 @@ import type { AnnouncementRepo } from '../services/announcements.js'
 import type { PopupRepo } from '../services/popups.js'
 import { NotFoundError, ValidationError } from '../core/errors.js'
 import type { ScraperService } from '../services/scraper.js'
-import { tokenMatches } from './announcements.js'
+import { tokenMatches } from './campaigns.js'
 import type { PushService } from '../services/push.js'
 import type { StickerService } from '../services/stickers.js'
 

@@ -67,7 +67,7 @@ export class Hub {
           this.users.delete(userId)
           this.onPresence?.(userId, false)
           this.scheduleAnnounce()
-        }, 10_000)
+        }, 3_000)
         t.unref()
         this.pendingOff.set(userId, t)
       }

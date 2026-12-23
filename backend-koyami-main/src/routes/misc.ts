@@ -1,9 +1,49 @@
 import type { FastifyPluginAsync } from 'fastify'
+import type { Redis } from 'ioredis'
+import type { Store } from '../core/types.js'
+import type { StorageGuard } from '../services/storage/policy.js'
+import { createHash } from 'node:crypto'
+import type { StickerService } from '../services/stickers.js'
 import { UnauthorizedError } from '../core/errors.js'
 import type { AuthService } from '../services/auth.js'
 import type { StorageManager } from '../services/storage/manager.js'
-import { tokenMatches } from './announcements.js'
+import { tokenMatches } from './campaigns.js'
 
+// ===== system =====
+export const systemRoutes: FastifyPluginAsync<{ store: Store; redis: Redis | null; storage?: StorageGuard }> = async (app, { store, redis, storage }) => {
+  app.get(
+    '/health',
+    {
+      schema: { tags: ['system'], summary: 'Health check (PostgreSQL & Redis)' },
+      config: { rateLimit: false }
+    },
+    async () => {
+      const [db, cache] = await Promise.all([
+        store.ping(),
+        redis ? redis.ping().then(() => true, () => false) : Promise.resolve(false)
+      ])
+      const level = storage ? (await storage.policy().catch(() => undefined))?.level ?? 'ok' : 'ok'
+      return { status: db && cache && level !== 'critical' ? 'ok' : 'degraded', db, cache, storage: level }
+    }
+  )
+}
+
+// ===== stickers =====
+export const stickerRoutes: FastifyPluginAsync<{ stickers: StickerService }> = async (app, { stickers }) => {
+  app.get(
+    '/stickers',
+    { schema: { tags: ['comments'], summary: 'Daftar stiker komentar (terbaru dulu): `[{ id, url }]`' }, config: { rateLimit: { max: 90, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      const items = await stickers.list()
+      const etag = `W/"${createHash('sha1').update(items.map(i => i.id).join(',')).digest('base64url').slice(0, 16)}"`
+      void reply.header('etag', etag).header('cache-control', 'public, max-age=30, stale-while-revalidate=300')
+      if (req.headers['if-none-match'] === etag) return reply.code(304).send()
+      return { data: items }
+    }
+  )
+}
+
+// ===== storage =====
 const strict = { rateLimit: { max: 30, timeWindow: '1 minute' } }
 const heavy = { rateLimit: { max: 5, timeWindow: '1 minute' } }
 

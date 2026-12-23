@@ -143,7 +143,7 @@ export class FriendService {
   async presenceChanged(userId: number, online: boolean): Promise<void> {
     try {
       if (!online) await this.pool.query('UPDATE users SET last_seen_at = now() WHERE id = $1', [userId])
-      const { rows } = await this.pool.query('SELECT CASE WHEN user_a = $1 THEN user_b ELSE user_a END AS friend FROM friendships WHERE accepted AND (user_a = $1 OR user_b = $1) LIMIT 500', [userId])
+      const { rows } = await this.pool.query('SELECT f.friend FROM (SELECT CASE WHEN user_a = $1 THEN user_b ELSE user_a END AS friend FROM friendships WHERE accepted AND (user_a = $1 OR user_b = $1) LIMIT 500) f WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id IN ($1, f.friend) AND u.last_seen_hidden)', [userId])
       for (const r of rows) this.hub?.emit(Number(r.friend), { t: 'presence', from: userId, online })
     } catch {
     }

@@ -11,37 +11,20 @@ import { createPool, migrate } from './db/pool.js'
 import { PgStore } from './db/store.js'
 import { createProviders } from './providers/index.js'
 import { adminRoutes } from './routes/admin.js'
-import { announcementRoutes } from './routes/announcements.js'
-import { popupRoutes } from './routes/popups.js'
+import { announcementRoutes, popupRoutes, giveawayRoutes, eventRoutes, championRoutes } from './routes/campaigns.js'
 import { authRoutes } from './routes/auth.js'
-import { catalogRoutes } from './routes/catalog.js'
-import { chatRoutes } from './routes/chat.js'
-import { giveawayRoutes } from './routes/giveaways.js'
-import { eventRoutes } from './routes/events.js'
+import { catalogRoutes, seriesRoutes } from './routes/browse.js'
+import { chatRoutes, friendRoutes, wsRoutes, notificationRoutes } from './routes/social.js'
 import { EventService } from './services/events.js'
-import { redeemRoutes } from './routes/redeem.js'
-import { downloadRoutes } from './routes/downloads.js'
+import { redeemRoutes, coinRoutes, shopRoutes, adminShopRoutes, premiumRoutes } from './routes/commerce.js'
+import { downloadRoutes, libraryRoutes, readingRoutes, xpRoutes } from './routes/activity.js'
 import { DownloadQuotaService } from './services/downloadQuota.js'
 import { RedeemService } from './services/redeem.js'
-import { coinRoutes } from './routes/coins.js'
-import { friendRoutes } from './routes/friends.js'
 import { FriendService } from './services/friends.js'
 import { Hub } from './services/hub.js'
-import { wsRoutes } from './routes/ws.js'
-import { shopRoutes } from './routes/shop.js'
-import { adminShopRoutes } from './routes/adminShop.js'
 import { commentRoutes } from './routes/comments.js'
-import { stickerRoutes } from './routes/stickers.js'
-import { libraryRoutes } from './routes/library.js'
-import { notificationRoutes } from './routes/notifications.js'
-import { premiumRoutes } from './routes/premium.js'
-import { readingRoutes } from './routes/reading.js'
-import { seriesRoutes } from './routes/series.js'
+import { stickerRoutes, storageRoutes, systemRoutes } from './routes/misc.js'
 import { StorageManager } from './services/storage/manager.js'
-import { storageRoutes } from './routes/storage.js'
-import { championRoutes } from './routes/champions.js'
-import { systemRoutes } from './routes/system.js'
-import { xpRoutes } from './routes/xp.js'
 import { AnnouncementRepo } from './services/announcements.js'
 import { PopupRepo } from './services/popups.js'
 import { AuthService } from './services/auth.js'
@@ -76,6 +59,11 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
     connectionTimeout: 30_000
   })
   const log = app.log
+
+  // Username tidak pernah dikirim ke klien: diganti nama tampilan (aplikasi lama tetap terbaca).
+  app.setReplySerializer(payload => JSON.stringify(payload, function (this: any, k: string, v: unknown) {
+    return k === 'username' && 'displayName' in this ? this.displayName || 'Pengguna' : v
+  }))
 
   const pool = createPool(cfg)
   if (cfg.autoMigrate) {
