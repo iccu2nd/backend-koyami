@@ -219,7 +219,7 @@ export class AuthService {
   async updateProfile(userId: number, patch: { displayName?: string | null; username?: string | null; bio?: string | null; verifiedHidden?: boolean; readingHidden?: boolean; favoritesHidden?: boolean; lastSeenHidden?: boolean; profileVisibility?: string; gender?: string | null }): Promise<AuthUser> {
     const vis = patch.profileVisibility
     const setPriv = typeof vis === 'string'
-    if (setPriv && !['public', 'friends', 'private'].includes(vis!)) throw new ValidationError('Pilihan privasi tidak valid')
+    if (setPriv && !['public', 'friends'].includes(vis!)) throw new ValidationError('Pilihan privasi tidak valid')
     const setHideSeen = typeof patch.lastSeenHidden === 'boolean'
     const hideSeen = patch.lastSeenHidden === true
     const setHideFav = typeof patch.favoritesHidden === 'boolean'
@@ -307,10 +307,12 @@ export class AuthService {
 
   async canView(userId: number, viewerId?: number): Promise<boolean> {
     if (viewerId === userId) return true
+    // yang diblokir pemilik tidak bisa melihat isi profil, sekalipun profilnya publik
+    if (viewerId && (await this.pool.query('SELECT 1 FROM user_blocks WHERE blocker_id = $1 AND blocked_id = $2', [userId, viewerId])).rows.length) return false
     const { rows } = await this.pool.query('SELECT profile_visibility FROM users WHERE id = $1', [userId])
     const vis = rows[0]?.profile_visibility ?? 'public'
     if (vis === 'public') return true
-    if (vis === 'private' || !viewerId) return false
+    if (!viewerId) return false
     const f = await this.pool.query('SELECT 1 FROM friendships WHERE accepted AND user_a = $1 AND user_b = $2', [Math.min(userId, viewerId), Math.max(userId, viewerId)])
     return f.rows.length > 0
   }

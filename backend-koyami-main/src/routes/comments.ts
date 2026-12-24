@@ -131,7 +131,7 @@ export const commentRoutes: FastifyPluginAsync<{ auth: AuthService; comments: Co
     { schema: { tags: ['comments'], summary: 'Laporkan komentar orang lain — wajib login', params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } } } }, config: limit(20) },
     async (req, reply) => {
       const user = await auth.me(req.headers.authorization)
-      await comments.report(user.id, (req.params as { id: number }).id)
+      await comments.report(user.id, (req.params as { id: number }).id, (req.body as { reason?: string } | undefined)?.reason)
       void reply.header('cache-control', 'no-store')
       return { data: { ok: true } }
     }

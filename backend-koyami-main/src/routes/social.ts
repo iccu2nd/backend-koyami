@@ -74,7 +74,7 @@ export const chatRoutes: FastifyPluginAsync<{ auth: AuthService; chat: ChatServi
     { schema: { tags: ['chat'], summary: 'Laporkan pesan orang lain — wajib login', params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } } } }, config: limit(20) },
     async (req, reply) => {
       const user = await auth.me(req.headers.authorization)
-      await chat.report(user.id, (req.params as { id: number }).id)
+      await chat.report(user.id, (req.params as { id: number }).id, (req.body as { reason?: string } | undefined)?.reason)
       void reply.header('cache-control', 'no-store')
       return { data: { ok: true } }
     }
@@ -95,6 +95,26 @@ export const chatRoutes: FastifyPluginAsync<{ auth: AuthService; chat: ChatServi
 // ===== friends =====
 export const friendRoutes: FastifyPluginAsync<{ auth: AuthService; friends: FriendService }> = async (app, { auth, friends }) => {
   const params = { type: 'object', required: ['id'], properties: { id: { type: 'integer', minimum: 1, maximum: 2147483647 } } }
+
+  app.get('/blocks', { schema: { tags: ['friends'], summary: 'ID pengguna yang kamu blokir' }, config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
+    const me = await auth.me(req.headers.authorization)
+    void reply.header('cache-control', 'private, no-store')
+    return { data: await friends.blocks(me.id) }
+  })
+  for (const method of ['POST', 'DELETE'] as const) {
+    app.route({
+      method, url: '/blocks/:id',
+      schema: { tags: ['friends'], summary: method === 'POST' ? 'Blokir pengguna' : 'Buka blokir', params },
+      config: { rateLimit: { max: 30, timeWindow: '1 minute' } },
+      handler: async (req, reply) => {
+        const me = await auth.me(req.headers.authorization)
+        const id = Number((req.params as { id: number }).id)
+        await (method === 'POST' ? friends.block(me.id, id) : friends.unblock(me.id, id))
+        void reply.header('cache-control', 'private, no-store')
+        return { data: { ok: true } }
+      }
+    })
+  }
 
   app.get('/friends', { schema: { tags: ['friends'], summary: 'Daftar teman & permintaan masuk' }, config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req, reply) => {
     const me = await auth.me(req.headers.authorization)

@@ -128,7 +128,7 @@ export const readingRoutes: FastifyPluginAsync<{ auth: AuthService; reading: Rea
       // asPublic = pratinjau profil: perlakukan pemilik seperti pengunjung (daftar yang disembunyikan tetap kosong)
       const viewer = req.headers.authorization ? await auth.me(req.headers.authorization).then(u => u.id).catch(() => undefined) : undefined
       const own = !q.asPublic && viewer === id
-      if (!(await auth.canView(id, q.asPublic ? undefined : viewer))) return { data: { items: [], hasMore: false } }
+      if (!(await auth.canView(id, viewer))) return { data: { items: [], hasMore: false } }
       return { data: await reading.list(id, q.limit ?? 30, q.before, own) }
     }
   )

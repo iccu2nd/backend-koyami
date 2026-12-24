@@ -442,7 +442,7 @@ export const adminRoutes: FastifyPluginAsync<{
         querystring: {
           type: 'object',
           properties: {
-            kind: { type: 'string', enum: ['comment', 'chat'], default: 'comment' },
+            kind: { type: 'string', enum: ['comment', 'chat', 'user'], default: 'comment' },
             page: { type: 'integer', minimum: 1, default: 1 },
             limit: { type: 'integer', minimum: 1, maximum: 100, default: 30 }
           }
@@ -457,12 +457,12 @@ export const adminRoutes: FastifyPluginAsync<{
     }
   )
 
-  app.delete<{ Params: { kind: 'comment' | 'chat'; id: number } }>(
+  app.delete<{ Params: { kind: 'comment' | 'chat' | 'user'; id: number } }>(
     '/admin/reports/:kind/:id',
     {
       onRequest: guard,
       config: strict,
-      schema: { hide: true, params: { type: 'object', required: ['kind', 'id'], properties: { kind: { type: 'string', enum: ['comment', 'chat'] }, id: { type: 'integer', minimum: 1 } } } }
+      schema: { hide: true, params: { type: 'object', required: ['kind', 'id'], properties: { kind: { type: 'string', enum: ['comment', 'chat', 'user'] }, id: { type: 'integer', minimum: 1 } } } }
     },
     async req => {
       await store.adminDismissReports(req.params.kind, req.params.id)

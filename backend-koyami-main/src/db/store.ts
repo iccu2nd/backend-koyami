@@ -988,18 +988,36 @@ export class PgStore implements Store {
     return (rowCount ?? 0) > 0
   }
 
-  async adminListReports(kind: 'comment' | 'chat', opts: { limit: number; offset: number }) {
+  async adminListReports(kind: 'comment' | 'chat' | 'user', opts: { limit: number; offset: number }) {
+    if (kind === 'user') {
+      // laporan profil: id = pengguna yang dilaporkan, isi = bio-nya
+      const { rows } = await this.pool.query<Row>(
+        `SELECT u.id, u.bio, u.username, u.display_name AS "displayName", CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS "avatarV", r.n, r.last, r.reasons
+           FROM (SELECT reported_id AS id, count(*)::int AS n, max(created_at) AS last, array_agg(DISTINCT reason) AS reasons FROM user_reports GROUP BY reported_id) r
+           JOIN users u ON u.id = r.id ORDER BY r.n DESC, r.last DESC LIMIT $1 OFFSET $2`,
+        [opts.limit, opts.offset]
+      )
+      const { rows: c } = await this.pool.query<Row>('SELECT count(DISTINCT reported_id)::int AS n FROM user_reports')
+      return {
+        total: Number(c[0]?.n ?? 0),
+        items: rows.map(r => ({
+          id: Number(r.id), kind, target: '', body: String(r.bio ?? ''), sticker: null, parentId: null,
+          createdAt: new Date(r.last as string).getTime(), reports: Number(r.n), lastAt: new Date(r.last as string).getTime(),
+          userId: Number(r.id), username: String(r.username), displayName: (r.displayName as string | null) ?? '', avatarV: Number(r.avatarV ?? 0), reasons: (r.reasons as string[] | null) ?? []
+        }))
+      }
+    }
     const comment = kind === 'comment'
     const { rows } = await this.pool.query<Row>(
       comment
-        ? `SELECT c.id, c.target, c.body, c.sticker_url AS sticker, c.parent_id AS "parentId", c.created_at AS "createdAt", r.n AS reports, r.last AS "lastAt",
+        ? `SELECT c.id, c.target, c.body, c.sticker_url AS sticker, c.parent_id AS "parentId", c.created_at AS "createdAt", r.reasons, r.n AS reports, r.last AS "lastAt",
                   u.id AS "userId", u.username, u.display_name AS "displayName", CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS "avatarV"
-             FROM (SELECT comment_id AS id, count(*)::int AS n, max(created_at) AS last FROM comment_reports GROUP BY comment_id) r
+             FROM (SELECT comment_id AS id, count(*)::int AS n, max(created_at) AS last, array_agg(DISTINCT reason) AS reasons FROM comment_reports GROUP BY comment_id) r
              JOIN comments c ON c.id = r.id JOIN users u ON u.id = c.user_id
             ORDER BY r.n DESC, r.last DESC LIMIT $1 OFFSET $2`
-        : `SELECT c.id, '' AS target, c.body, NULL::bigint AS "parentId", c.created_at AS "createdAt", r.n AS reports, r.last AS "lastAt",
+        : `SELECT c.id, '' AS target, c.body, NULL::bigint AS "parentId", c.created_at AS "createdAt", r.reasons, r.n AS reports, r.last AS "lastAt",
                   u.id AS "userId", u.username, u.display_name AS "displayName", CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS "avatarV"
-             FROM (SELECT message_id AS id, count(*)::int AS n, max(created_at) AS last FROM chat_reports GROUP BY message_id) r
+             FROM (SELECT message_id AS id, count(*)::int AS n, max(created_at) AS last, array_agg(DISTINCT reason) AS reasons FROM chat_reports GROUP BY message_id) r
              JOIN chat_messages c ON c.id = r.id JOIN users u ON u.id = c.user_id
             ORDER BY r.n DESC, r.last DESC LIMIT $1 OFFSET $2`,
       [opts.limit, opts.offset]
@@ -1012,12 +1030,13 @@ export class PgStore implements Store {
       items: rows.map(r => ({
         id: Number(r.id), kind, target: String(r.target ?? ''), body: String(r.body), sticker: (r.sticker as string | null) ?? null, parentId: r.parentId == null ? null : Number(r.parentId),
         createdAt: new Date(r.createdAt as string).getTime(), reports: Number(r.reports), lastAt: new Date(r.lastAt as string).getTime(),
-        userId: Number(r.userId), username: String(r.username), displayName: (r.displayName as string | null) ?? '', avatarV: Number(r.avatarV ?? 0)
+        userId: Number(r.userId), username: String(r.username), displayName: (r.displayName as string | null) ?? '', avatarV: Number(r.avatarV ?? 0), reasons: (r.reasons as string[] | null) ?? []
       }))
     }
   }
 
-  async adminDismissReports(kind: 'comment' | 'chat', id: number) {
+  async adminDismissReports(kind: 'comment' | 'chat' | 'user', id: number) {
+    if (kind === 'user') return ((await this.pool.query('DELETE FROM user_reports WHERE reported_id = $1', [id])).rowCount ?? 0) > 0
     const { rowCount } = await this.pool.query(
       kind === 'comment' ? 'DELETE FROM comment_reports WHERE comment_id = $1' : 'DELETE FROM chat_reports WHERE message_id = $1',
       [id]

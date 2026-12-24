@@ -84,10 +84,30 @@ export class FriendService {
     return { status, count: Number(total.rows[0]?.n ?? 0) }
   }
 
+  async blocks(me: number): Promise<number[]> {
+    const { rows } = await this.pool.query('SELECT blocked_id FROM user_blocks WHERE blocker_id = $1', [me])
+    return rows.map(r => Number(r.blocked_id))
+  }
+
+  /** Blokir = pertemanan & permintaan dihapus, jadi pesan ikut tertahan (kirim pesan wajib berteman). */
+  async block(me: number, other: number): Promise<void> {
+    if (me === other) throw new ValidationError('Tidak bisa memblokir diri sendiri')
+    const found = await this.pool.query('SELECT 1 FROM users WHERE id = $1', [other])
+    if (!found.rowCount) throw new NotFoundError('Pengguna tidak ditemukan')
+    await this.pool.query('INSERT INTO user_blocks (blocker_id, blocked_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [me, other])
+    await this.remove(me, other)
+  }
+
+  async unblock(me: number, other: number): Promise<void> {
+    await this.pool.query('DELETE FROM user_blocks WHERE blocker_id = $1 AND blocked_id = $2', [me, other])
+  }
+
   async add(me: number, other: number): Promise<FriendState> {
     if (me === other) throw new ValidationError('Tidak bisa berteman dengan diri sendiri')
     const found = await this.pool.query('SELECT username, display_name FROM users WHERE id = $1', [other])
     if (!found.rows[0]) throw new NotFoundError('Pengguna tidak ditemukan')
+    const blocked = await this.pool.query('SELECT 1 FROM user_blocks WHERE (blocker_id = $1 AND blocked_id = $2) OR (blocker_id = $2 AND blocked_id = $1)', [me, other])
+    if (blocked.rows.length) throw new ValidationError('Tidak bisa mengirim permintaan teman ke pengguna ini')
     const [a, b] = pair(me, other)
     const ins = await this.pool.query('INSERT INTO friendships (user_a, user_b, requester) VALUES ($1, $2, $3) ON CONFLICT (user_a, user_b) DO NOTHING RETURNING 1', [a, b, me])
     if (ins.rows[0]) this.notifyRequest(me, other)

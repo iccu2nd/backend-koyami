@@ -144,10 +144,12 @@ export class CommentService {
     } catch {}
   }
 
-  async report(userId: number, id: number): Promise<void> {
+  async report(userId: number, id: number, reason?: string): Promise<void> {
+    // APK lama tidak mengirim alasan
+    const code = ['spam', 'harassment', 'inappropriate', 'spoiler'].includes(reason ?? '') ? reason : 'other'
     const found = await this.pool.query('SELECT 1 FROM comments WHERE id = $1', [id])
     if (!found.rowCount) throw new NotFoundError('Komentar tidak ditemukan')
-    await this.pool.query('INSERT INTO comment_reports (comment_id, reporter_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [id, userId])
+    await this.pool.query('INSERT INTO comment_reports (comment_id, reporter_id, reason) VALUES ($1, $2, $3) ON CONFLICT (comment_id, reporter_id) DO UPDATE SET reason = EXCLUDED.reason', [id, userId, code])
   }
 
   async vote(userId: number, id: number, value: unknown): Promise<VoteResult> {

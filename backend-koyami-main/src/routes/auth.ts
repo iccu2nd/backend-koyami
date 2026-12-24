@@ -82,7 +82,7 @@ export const authRoutes: FastifyPluginAsync<{ auth: AuthService; storage?: Stora
         summary: 'Ubah nama tampilan, bio, dan pengaturan privasi (verifiedHidden, readingHidden, favoritesHidden, lastSeenHidden), dan gender (male/female, kosong = hapus)',
         body: { type: 'object', properties: { displayName: { type: ['string', 'null'], maxLength: 200 }, bio: { type: ['string', 'null'], maxLength: 600 }, verifiedHidden: { type: 'boolean' }, readingHidden: { type: 'boolean' }, favoritesHidden: { type: 'boolean' }, lastSeenHidden: { type: 'boolean' }, profileVisibility: { type: 'string', maxLength: 10 }, gender: { type: ['string', 'null'], maxLength: 10 } } }
       },
-      config: limit(10)
+      config: limit(40)
     },
     async (req, reply) => {
       const user = await auth.me(req.headers.authorization)
