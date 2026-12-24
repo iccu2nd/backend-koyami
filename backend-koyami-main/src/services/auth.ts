@@ -29,6 +29,7 @@ export interface AuthUser {
   coins: number
   ownedStyles: string[]
   verifiedHidden: boolean
+  profileVisibility: string
   readingHidden: boolean
   favoritesHidden: boolean
   lastSeenHidden: boolean
@@ -53,6 +54,9 @@ interface PublicProfile {
   frame: string
   card: string
   memberNo: number
+  /** true = profil privat dan pelihat bukan teman: isinya dikosongkan. */
+  locked: boolean
+  visibility: string
   readingHidden: boolean
   favoritesHidden: boolean
   gender: string
@@ -65,9 +69,9 @@ interface AuthResult {
 type Log = { warn: (o: object, m?: string) => void; error: (o: object, m?: string) => void }
 
 const USERNAME_COOLDOWN_DAYS = 7
-const COLS = `id, username, email, display_name AS "displayName", bio, gender, xp, coins, owned_styles AS "ownedStyles", verified, ${isPremiumSql()} AS premium, CASE WHEN premium_until IS NOT NULL AND premium_until > now() THEN (EXTRACT(EPOCH FROM premium_until) * 1000)::bigint ELSE 0 END AS "premiumUntil", theme, frame, card, member_no AS "memberNo", verified_hidden AS "verifiedHidden", reading_hidden AS "readingHidden", favorites_hidden AS "favoritesHidden", last_seen_hidden AS "lastSeenHidden", CASE WHEN avatar IS NULL THEN 0 ELSE avatar_v END AS "avatarV", COALESCE(GREATEST(0, CEIL(EXTRACT(EPOCH FROM (username_changed_at + interval '${USERNAME_COOLDOWN_DAYS} days' - now()))))::int, 0) AS "usernameCooldownSec", banned_at AS "bannedAt", ban_reason AS "banReason", muted_until AS "mutedUntil", mute_reason AS "muteReason", token_version AS "tokenVersion"`
+const COLS = `id, profile_visibility AS "profileVisibility", username, email, display_name AS "displayName", bio, gender, xp, coins, owned_styles AS "ownedStyles", verified, ${isPremiumSql()} AS premium, CASE WHEN premium_until IS NOT NULL AND premium_until > now() THEN (EXTRACT(EPOCH FROM premium_until) * 1000)::bigint ELSE 0 END AS "premiumUntil", theme, frame, card, member_no AS "memberNo", verified_hidden AS "verifiedHidden", reading_hidden AS "readingHidden", favorites_hidden AS "favoritesHidden", last_seen_hidden AS "lastSeenHidden", CASE WHEN avatar IS NULL THEN 0 ELSE avatar_v END AS "avatarV", COALESCE(GREATEST(0, CEIL(EXTRACT(EPOCH FROM (username_changed_at + interval '${USERNAME_COOLDOWN_DAYS} days' - now()))))::int, 0) AS "usernameCooldownSec", banned_at AS "bannedAt", ban_reason AS "banReason", muted_until AS "mutedUntil", mute_reason AS "muteReason", token_version AS "tokenVersion"`
 
-type Row = { id: number; username: string; displayName?: string | null; bio?: string | null; gender?: string | null; xp?: number; coins?: number | string | null; ownedStyles?: string[] | null; verified?: boolean; premium?: boolean; premiumUntil?: number | string | null; theme?: string | null; frame?: string | null; card?: string | null; memberNo?: number | null; verifiedHidden?: boolean; readingHidden?: boolean; favoritesHidden?: boolean; lastSeenHidden?: boolean; avatarV?: number; usernameCooldownSec?: number | string | null; email?: string | null; bannedAt?: Date | string | null; banReason?: string | null; mutedUntil?: Date | string | null; muteReason?: string | null; tokenVersion?: number | null }
+type Row = { id: number; username: string; displayName?: string | null; bio?: string | null; gender?: string | null; xp?: number; coins?: number | string | null; ownedStyles?: string[] | null; verified?: boolean; premium?: boolean; premiumUntil?: number | string | null; theme?: string | null; frame?: string | null; card?: string | null; memberNo?: number | null; verifiedHidden?: boolean; readingHidden?: boolean; favoritesHidden?: boolean; profileVisibility?: string; lastSeenHidden?: boolean; avatarV?: number; usernameCooldownSec?: number | string | null; email?: string | null; bannedAt?: Date | string | null; banReason?: string | null; mutedUntil?: Date | string | null; muteReason?: string | null; tokenVersion?: number | null }
 const mutedUntilMs = (v: Date | string | null | undefined, now = Date.now()): number => {
   const t = v ? new Date(v).getTime() : 0
   return t > now ? t : 0
@@ -106,6 +110,7 @@ const toUser = (r: Row, ownerEmails: string[] = []): AuthUser => {
   coins: Number(r.coins ?? 0),
   ownedStyles: r.ownedStyles ?? [],
   verifiedHidden: r.verifiedHidden === true,
+  profileVisibility: r.profileVisibility ?? 'public',
   readingHidden: r.readingHidden === true,
   favoritesHidden: r.favoritesHidden === true,
   lastSeenHidden: r.lastSeenHidden === true,
@@ -211,7 +216,10 @@ export class AuthService {
     return u
   }
 
-  async updateProfile(userId: number, patch: { displayName?: string | null; username?: string | null; bio?: string | null; verifiedHidden?: boolean; readingHidden?: boolean; favoritesHidden?: boolean; lastSeenHidden?: boolean; gender?: string | null }): Promise<AuthUser> {
+  async updateProfile(userId: number, patch: { displayName?: string | null; username?: string | null; bio?: string | null; verifiedHidden?: boolean; readingHidden?: boolean; favoritesHidden?: boolean; lastSeenHidden?: boolean; profileVisibility?: string; gender?: string | null }): Promise<AuthUser> {
+    const vis = patch.profileVisibility
+    const setPriv = typeof vis === 'string'
+    if (setPriv && !['public', 'friends', 'private'].includes(vis!)) throw new ValidationError('Pilihan privasi tidak valid')
     const setHideSeen = typeof patch.lastSeenHidden === 'boolean'
     const hideSeen = patch.lastSeenHidden === true
     const setHideFav = typeof patch.favoritesHidden === 'boolean'
@@ -254,7 +262,7 @@ export class AuthService {
       if (!USERNAME_RE.test(username)) throw new ValidationError(USERNAME_MSG)
       setUser = true
     }
-    if (!setName && !setUser && !setBio && !setHide && !setHideRead && !setHideFav && !setHideSeen && !setGender) throw new ValidationError('Tidak ada perubahan')
+    if (!setName && !setUser && !setBio && !setHide && !setHideRead && !setHideFav && !setHideSeen && !setGender && !setPriv) throw new ValidationError('Tidak ada perubahan')
 
     if (setUser) {
       const { rows } = await this.pool.query('SELECT ' + COLS + ' FROM users WHERE id = $1', [userId])
@@ -262,7 +270,7 @@ export class AuthService {
       if (!now) throw new UnauthorizedError('Akun tidak ditemukan')
       if (now.username === username) setUser = false
       else if (Number(now.usernameCooldownSec ?? 0) > 0) throw this.cooldownError(Number(now.usernameCooldownSec))
-      if (!setName && !setUser && !setBio && !setHide && !setHideRead && !setHideFav && !setHideSeen && !setGender) return toUser(now, this.cfg.ownerEmails)
+      if (!setName && !setUser && !setBio && !setHide && !setHideRead && !setHideFav && !setHideSeen && !setGender && !setPriv) return toUser(now, this.cfg.ownerEmails)
     }
 
     try {
@@ -276,10 +284,11 @@ export class AuthService {
            reading_hidden = CASE WHEN $10::boolean THEN $11::boolean ELSE reading_hidden END,
            favorites_hidden = CASE WHEN $12::boolean THEN $13::boolean ELSE favorites_hidden END,
            last_seen_hidden = CASE WHEN $14::boolean THEN $15::boolean ELSE last_seen_hidden END,
-           gender = CASE WHEN $16::boolean THEN $17::text ELSE gender END
+           gender = CASE WHEN $16::boolean THEN $17::text ELSE gender END,
+           profile_visibility = CASE WHEN $18::boolean THEN $19::text ELSE profile_visibility END
          WHERE id = $1 AND (NOT $4::boolean OR username_changed_at IS NULL OR username_changed_at <= now() - interval '${USERNAME_COOLDOWN_DAYS} days')
          RETURNING ` + COLS,
-        [userId, setName, name, setUser, username, setBio, bio, setHide, hide, setHideRead, hideRead, setHideFav, hideFav, setHideSeen, hideSeen, setGender, gender]
+        [userId, setName, name, setUser, username, setBio, bio, setHide, hide, setHideRead, hideRead, setHideFav, hideFav, setHideSeen, hideSeen, setGender, gender, setPriv, vis ?? null]
       )
       this.forgetRow(userId)
       if (rows[0]) return toUser(rows[0], this.cfg.ownerEmails)
@@ -296,9 +305,19 @@ export class AuthService {
     return new AppError(429, 'USERNAME_COOLDOWN', `Username baru bisa diganti lagi dalam ${formatCooldown(sec)}`)
   }
 
-  async publicProfile(userId: number): Promise<PublicProfile> {
+  async canView(userId: number, viewerId?: number): Promise<boolean> {
+    if (viewerId === userId) return true
+    const { rows } = await this.pool.query('SELECT profile_visibility FROM users WHERE id = $1', [userId])
+    const vis = rows[0]?.profile_visibility ?? 'public'
+    if (vis === 'public') return true
+    if (vis === 'private' || !viewerId) return false
+    const f = await this.pool.query('SELECT 1 FROM friendships WHERE accepted AND user_a = $1 AND user_b = $2', [Math.min(userId, viewerId), Math.max(userId, viewerId)])
+    return f.rows.length > 0
+  }
+
+  async publicProfile(userId: number, viewerId?: number): Promise<PublicProfile> {
     const { rows } = await this.pool.query(
-      `SELECT u.id, u.username, u.email, u.display_name AS "displayName", u.bio, u.gender, u.xp, u.verified, ${isPremiumSql('u')} AS premium, u.theme, u.frame, u.card, u.member_no AS "memberNo", u.owned_styles AS "ownedStyles", u.verified_hidden, u.reading_hidden, u.favorites_hidden, u.created_at AS "createdAt",
+      `SELECT u.id, u.username, u.email, u.display_name AS "displayName", u.bio, u.gender, u.xp, u.verified, ${isPremiumSql('u')} AS premium, u.theme, u.frame, u.card, u.member_no AS "memberNo", u.owned_styles AS "ownedStyles", u.verified_hidden, u.reading_hidden, u.favorites_hidden, u.profile_visibility, u.created_at AS "createdAt",
               CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS "avatarV",
               (SELECT count(*)::int FROM comments c WHERE c.user_id = u.id) AS "commentCount",
               COALESCE((SELECT array_agg(to_char(d.day, 'YYYY-MM-DD') ORDER BY d.day DESC) FROM (SELECT day FROM read_days WHERE user_id = u.id ORDER BY day DESC LIMIT 1000) d), '{}') AS "readDays"
@@ -310,7 +329,10 @@ export class AuthService {
     const xp = Number(r.xp ?? 0)
     const email = String(r.email ?? '').toLowerCase()
     const isOwner = !!email && this.cfg.ownerEmails.includes(email)
-    return {
+    const locked = !(await this.canView(userId, viewerId))
+    const profile: PublicProfile = {
+      locked,
+      visibility: r.profile_visibility ?? 'public',
       id: Number(r.id),
       username: r.username,
       displayName: r.displayName ?? '',
@@ -330,6 +352,7 @@ export class AuthService {
       gender: genderOf(r.gender),
       streak: r.reading_hidden === true ? null : streakOf((r.readDays as string[] | undefined) ?? [])
     }
+    return locked ? { ...profile, bio: '', xp: 0, commentCount: 0, streak: null } : profile
   }
 
   async deleteAccount(userId: number): Promise<void> {

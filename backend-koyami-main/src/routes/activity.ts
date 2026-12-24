@@ -126,7 +126,9 @@ export const readingRoutes: FastifyPluginAsync<{ auth: AuthService; reading: Rea
       void reply.header('cache-control', 'no-store')
       const id = (req.params as { id: number }).id
       // asPublic = pratinjau profil: perlakukan pemilik seperti pengunjung (daftar yang disembunyikan tetap kosong)
-      const own = !q.asPublic && req.headers.authorization ? await auth.me(req.headers.authorization).then(u => u.id === id).catch(() => false) : false
+      const viewer = req.headers.authorization ? await auth.me(req.headers.authorization).then(u => u.id).catch(() => undefined) : undefined
+      const own = !q.asPublic && viewer === id
+      if (!(await auth.canView(id, q.asPublic ? undefined : viewer))) return { data: { items: [], hasMore: false } }
       return { data: await reading.list(id, q.limit ?? 30, q.before, own) }
     }
   )
@@ -154,7 +156,10 @@ export const readingRoutes: FastifyPluginAsync<{ auth: AuthService; reading: Rea
     { schema: { tags: ['reading'], summary: 'Favorit seorang pengguna (publik)', params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } } } }, config: limit(90) },
     async (req, reply) => {
       void reply.header('cache-control', 'no-store')
-      return { data: await reading.favorites((req.params as { id: number }).id) }
+      const id = (req.params as { id: number }).id
+      const viewer = req.headers.authorization ? await auth.me(req.headers.authorization).then(u => u.id).catch(() => undefined) : undefined
+      if (!(await auth.canView(id, viewer))) return { data: { items: [], hasMore: false } }
+      return { data: await reading.favorites(id) }
     }
   )
 }

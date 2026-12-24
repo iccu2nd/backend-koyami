@@ -65,8 +65,10 @@ export const authRoutes: FastifyPluginAsync<{ auth: AuthService; storage?: Stora
     '/users/:id',
     { schema: { tags: ['auth'], summary: 'Profil publik pengguna', params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } } } }, config: limit(120) },
     async (req, reply) => {
-      reply.headers({ 'cache-control': 'public, max-age=30' })
-      const profile = await auth.publicProfile((req.params as { id: number }).id)
+      // isi profil bergantung pada pelihat: tidak boleh di-cache bersama
+      reply.headers({ 'cache-control': 'private, no-cache' })
+      const viewer = req.headers.authorization ? await auth.me(req.headers.authorization).then(u => u.id).catch(() => undefined) : undefined
+      const profile = await auth.publicProfile((req.params as { id: number }).id, viewer)
       const topRank = await xp?.topThree().then(m => m.get(profile.id)).catch(() => undefined)
       return { data: topRank ? { ...profile, topRank } : profile }
     }
@@ -78,13 +80,13 @@ export const authRoutes: FastifyPluginAsync<{ auth: AuthService; storage?: Stora
       schema: {
         tags: ['auth'],
         summary: 'Ubah nama tampilan, bio, dan pengaturan privasi (verifiedHidden, readingHidden, favoritesHidden, lastSeenHidden), dan gender (male/female, kosong = hapus)',
-        body: { type: 'object', properties: { displayName: { type: ['string', 'null'], maxLength: 200 }, bio: { type: ['string', 'null'], maxLength: 600 }, verifiedHidden: { type: 'boolean' }, readingHidden: { type: 'boolean' }, favoritesHidden: { type: 'boolean' }, lastSeenHidden: { type: 'boolean' }, gender: { type: ['string', 'null'], maxLength: 10 } } }
+        body: { type: 'object', properties: { displayName: { type: ['string', 'null'], maxLength: 200 }, bio: { type: ['string', 'null'], maxLength: 600 }, verifiedHidden: { type: 'boolean' }, readingHidden: { type: 'boolean' }, favoritesHidden: { type: 'boolean' }, lastSeenHidden: { type: 'boolean' }, profileVisibility: { type: 'string', maxLength: 10 }, gender: { type: ['string', 'null'], maxLength: 10 } } }
       },
       config: limit(10)
     },
     async (req, reply) => {
       const user = await auth.me(req.headers.authorization)
-        const b = (req.body ?? {}) as { displayName?: string | null; bio?: string | null; verifiedHidden?: boolean; readingHidden?: boolean; favoritesHidden?: boolean; lastSeenHidden?: boolean; gender?: string | null }
+        const b = (req.body ?? {}) as { displayName?: string | null; bio?: string | null; verifiedHidden?: boolean; readingHidden?: boolean; favoritesHidden?: boolean; lastSeenHidden?: boolean; profileVisibility?: string; gender?: string | null }
       reply200(reply)
       return { data: await auth.updateProfile(user.id, { ...b, username: undefined } as typeof b) }
     }
