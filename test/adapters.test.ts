@@ -163,7 +163,7 @@ describe('lumos (ketahanan: mirror lambat/diblokir)', () => {
   const items = { results: [{ slug: 's1', title: 'Lumos T' }] }
 
   it('mirror pertama menggantung -> mirror kedua menjawab dalam < 4 detik', async () => {
-    const m = hostFetch({ 'https://03.lumosgg.com': hang, 'https://02.lumosgg.com': () => json(items) })
+    const m = hostFetch({ 'https://01.lumosgg.top': hang, 'https://02.lumosgg.com': () => json(items) })
     try {
       const t0 = Date.now()
       const r = await createLumos().search('x', { page: 1, limit: 5 })
@@ -174,7 +174,7 @@ describe('lumos (ketahanan: mirror lambat/diblokir)', () => {
 
   it('halaman tantangan Cloudflare (200) dianggap gagal -> pindah mirror', async () => {
     const m = hostFetch({
-      'https://03.lumosgg.com': () => new Response('<html><title>Just a moment...</title></html>', { status: 200 }),
+      'https://01.lumosgg.top': () => new Response('<html><title>Just a moment...</title></html>', { status: 200 }),
       'https://02.lumosgg.com': () => json(items)
     })
     try {
@@ -196,7 +196,7 @@ describe('lumos (ketahanan: mirror lambat/diblokir)', () => {
     try {
       await assert.rejects(createLumos().latest({ page: 1, limit: 5 }), (e: any) => {
         assert.equal(e.status, 502)
-        assert.match(e.message, /03\.lumosgg\.com: HTTP 403/)
+        assert.match(e.message, /01\.lumosgg\.top: HTTP 403/)
         return true
       })
     } finally { m.restore() }
