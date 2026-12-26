@@ -3,7 +3,8 @@ import { cid, pathSegment, sid, splitOnce } from '../core/util.js'
 import type { BrowseOptions, ChapterContent, ChapterSummary, ProviderAdapter, SeriesDetail, SeriesStatus, SeriesSummary } from '../core/types.js'
 
 const KEY = 'komiku'
-const BASE = (process.env.KOMIKU_BASE || 'https://komiku.org').replace(/\/+$/, '')
+const BASE = (process.env.KOMIKU_BASE || 'https://komiku.to').replace(/\/+$/, '')
+const LEGACY = 'https://komiku.org'
 const API = (process.env.KOMIKU_API || 'https://api.komiku.org').replace(/\/+$/, '')
 const UA = 'Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0'
 const TIMEOUT_MS = 8000
@@ -19,7 +20,7 @@ const decode = (s: string) =>
     .replace(/&amp;/g, '&')
 const text = (s: unknown) => decode(String(s ?? '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim()
 const attr = (tag: string, name: string) => tag.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, 'i'))?.slice(1).find(v => v !== undefined)
-const abs = (href: string | undefined, base = BASE): string => {
+const abs = (href: string | undefined, base = LEGACY): string => {
   const h = decode(href ?? '').trim()
   if (!h || h === '#' || /^(data|javascript):/i.test(h)) return ''
   try {
@@ -42,7 +43,7 @@ async function http(url: string): Promise<string> {
   try {
     res = await fetch(url, {
       signal: AbortSignal.timeout(TIMEOUT_MS),
-      headers: { 'user-agent': UA, 'accept-language': 'id-ID,id;q=0.9,en;q=0.8', referer: `${BASE}/`, ...(url.startsWith(API) ? { origin: BASE } : {}) }
+      headers: { 'user-agent': UA, 'accept-language': 'id-ID,id;q=0.9,en;q=0.8', referer: `${url.startsWith(BASE) ? BASE : LEGACY}/`, ...(url.startsWith(API) ? { origin: LEGACY } : {}) }
     })
   } catch (e) {
     if ((e as Error)?.name === 'TimeoutError') throw new TimeoutError('Komiku timeout')
@@ -73,7 +74,7 @@ export function parseCards(html: string): SeriesSummary[] {
     const latest = links.map(l => text(l.inner)).find(t => /terbaru/i.test(t))?.match(/(\d+(?:\.\d+)?)\s*$/)?.[1] ?? null
     const id = sid(KEY, slug)
     out.set(id, {
-      id, provider: KEY, title, cover: img ? imgSrc(img) : '', url: `${BASE}/manga/${slug}/`,
+      id, provider: KEY, title, cover: img ? imgSrc(img) : '', url: `${BASE}/manga/${slug}`,
       type: ['manga', 'manhwa', 'manhua'].includes(type) ? type : null,
       status: null, genres: [], rating: null, chapterCount: null, latestChapter: latest, sources: [{ provider: KEY, id }]
     })
@@ -96,7 +97,7 @@ function parseHomeCards(html: string): SeriesSummary[] {
     const id = sid(KEY, slug)
     if (out.has(id)) continue
     out.set(id, {
-      id, provider: KEY, title, cover: img ? imgSrc(img) : '', url: `${BASE}/manga/${slug}/`,
+      id, provider: KEY, title, cover: img ? imgSrc(img) : '', url: `${BASE}/manga/${slug}`,
       type, status: null, genres: [], rating: null, chapterCount: null, latestChapter: chapter ? numberOf(chapter) || null : null, sources: [{ provider: KEY, id }]
     })
   }
@@ -119,67 +120,61 @@ export function parseGenres(html: string): string[] {
 
 const statusOf = (v: string): SeriesStatus | null => (/hiatus/i.test(v) ? 'hiatus' : /end|tamat|complete|selesai/i.test(v) ? 'completed' : /ongoing|berjalan/i.test(v) ? 'ongoing' : null)
 
-const dateOf = (v: string): string | null => {
-  const m = v.match(/(\d{2})\/(\d{2})\/(\d{4})/)
-  if (!m) return null
-  const d = new Date(Date.UTC(Number(m[3]), Number(m[2]) - 1, Number(m[1])))
-  return Number.isNaN(d.getTime()) ? null : d.toISOString()
+type Json = Record<string, any>
+
+export function hydrate(data: unknown[]): any {
+  const seen = new Map<number, any>()
+  const read = (i: number): any => {
+    if (i < 0) return undefined
+    if (seen.has(i)) return seen.get(i)
+    const v = data[i]
+    if (v === null || typeof v !== 'object') return v
+    if (Array.isArray(v) && typeof v[0] === 'string') return v[1]
+    const out: any = Array.isArray(v) ? [] : {}
+    seen.set(i, out)
+    for (const [k, x] of Object.entries(v)) out[k] = read(x as number)
+    return out
+  }
+  return read(0)
 }
 
-// Nama penulis dari markup schema.org (itemprop="author"); nama situs diabaikan
-export function parseAuthor(html: string): string {
-  const name = text(html.match(/itemprop=["']author["'][^>]*>\s*<meta\b[^>]*itemprop=["']name["'][^>]*content=["']([^"']*)["']/i)?.[1])
-  return /^komiku$/i.test(name) ? '' : name
+export function pageData(body: string, key: string): Json {
+  let nodes: { data?: unknown[] }[] = []
+  try {
+    nodes = JSON.parse(body.split('\n')[0]).nodes ?? []
+  } catch {
+    throw new UpstreamError('data Komiku bukan JSON')
+  }
+  for (const node of nodes) {
+    const d = node?.data && hydrate(node.data)
+    if (d?.[key]) return d
+  }
+  throw new NotFoundError('Data Komiku tidak ditemukan')
 }
 
-export function parseDetail(html: string, slug: string): SeriesDetail {
-  const head = html.slice(Math.max(0, html.search(/id=["']Judul["']/i)))
-  const title = text(head.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1]).replace(/^Komik\s+/i, '')
-  const info: Record<string, string> = {}
-  const table = html.match(/<table\b[^>]*class=["'][^"']*\binftable\b[^"']*["'][^>]*>([\s\S]*?)<\/table>/i)?.[1] ?? ''
-  for (const row of table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
-    const cells = [...row[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)].map(c => text(c[1]))
-    if (cells.length >= 2) info[cells[0].replace(/\s*:$/, '').toLowerCase()] = cells[1]
-  }
-  const found = new Map<string, ChapterSummary>()
-  for (const row of html.matchAll(/<tr\b[^>]*itemprop=["']itemListElement["'][^>]*>([\s\S]*?)<\/tr>/gi)) {
-    const link = row[1].match(/<a\b([^>]*)>([\s\S]*?)<\/a>/i)
-    const ch = link && chapterSlug(abs(attr(link[1], 'href')))
-    if (!ch) continue
-    found.set(ch, { id: cid(KEY, `${slug}:${ch}`), number: numberOf(ch), title: '', date: dateOf(text(row[1])) })
-  }
-  const chapters = [...found.values()].sort((a, b) => (parseFloat(b.number) || 0) - (parseFloat(a.number) || 0))
-  if (!title && !chapters.length) throw new NotFoundError('Manga tidak ditemukan')
-  const list = html.match(/<ul\b[^>]*class=["'][^"']*\bgenre\b[^"']*["'][^>]*>([\s\S]*?)<\/ul>/i)?.[1] ?? ''
-  const genres = [...new Set([...list.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)].map(m => text(m[1])).filter(Boolean))]
-  const og = html.match(/<meta\b[^>]*property=["']og:image["'][^>]*>/i)?.[0]
+const chapterKey = (slug: string, n: unknown) => `${slug}-chapter-${String(n).replace('.', '-')}`
+
+export function parseDetail(comic: Json, list: Json[], slug: string): SeriesDetail {
+  const chapters: ChapterSummary[] = list
+    .map(c => ({ id: cid(KEY, `${slug}:${chapterKey(slug, c.number)}`), number: String(c.number), title: '', date: c.published_at ?? null }))
+    .sort((a, b) => parseFloat(b.number) - parseFloat(a.number))
   const id = sid(KEY, slug)
-  const synopsis = text(html.match(/<p\b[^>]*class=["'][^"']*\bdesc\b[^"']*["'][^>]*>([\s\S]*?)<\/p>/i)?.[1])
-  const type = (info['jenis komik'] ?? info['tipe'] ?? '').toLowerCase()
+  const variants = Object.entries<string>(comic.thumbnail?.variants ?? {}).sort((a, b) => parseInt(b[0].slice(1)) - parseInt(a[0].slice(1)))
+  const type = String(comic.terms?.type?.[0]?.slug ?? comic.type?.slug ?? '').toLowerCase()
   return {
-    id, provider: KEY, title: title || slug, cover: abs(og && attr(og, 'content')), url: `${BASE}/manga/${slug}/`,
-    type: type || null, status: statusOf(info['status'] ?? ''), genres, rating: null,
+    id, provider: KEY, title: comic.title || slug, cover: variants[0]?.[1] ?? '', url: `${BASE}/manga/${slug}`,
+    type: type || null, status: statusOf(comic.status?.slug ?? ''), genres: (comic.genres ?? []).map((g: Json) => g.name), rating: comic.stats?.rating_avg ?? null,
     chapterCount: chapters.length, latestChapter: chapters[0]?.number ?? null, sources: [{ provider: KEY, id }],
-    synopsis,
-    author: info['pengarang'] || info['komikus'] || info['penulis'] || info['author'] || parseAuthor(html), artist: '', year: null, chapters
+    synopsis: text(comic.synopsis), author: comic.creator?.name ?? comic.creator?.display_name ?? '', artist: '', year: null, chapters
   }
 }
 
-export function parseChapter(html: string, ref: string): ChapterContent {
-  const [slug, ch] = splitOnce(ref)
-  const start = html.search(/id=["']Baca_Komik["']/i)
-  const images = start < 0 ? [] : [...new Set((html.slice(start).match(/<img\b[^>]*>/gi) ?? []).map(imgSrc).filter(u => /\/upload/i.test(u) && !/opening\.webp/i.test(u)))]
-  if (!images.length) throw new UpstreamError('gambar chapter Komiku tidak ditemukan')
-  let prev: string | null = null
-  let next: string | null = null
-  for (const m of html.matchAll(/<a\b([^>]*)>/gi)) {
-    const target = chapterSlug(abs(attr(m[1], 'href')))
-    if (!target || target === ch) continue
-    const hint = `${attr(m[1], 'rel') ?? ''} ${attr(m[1], 'class') ?? ''} ${attr(m[1], 'aria-label') ?? ''}`.toLowerCase()
-    if (/\bprev/.test(hint)) prev ??= cid(KEY, `${slug}:${target}`)
-    else if (/\bnext\b/.test(hint)) next ??= cid(KEY, `${slug}:${target}`)
-  }
-  return { id: cid(KEY, ref), seriesId: sid(KEY, slug), number: numberOf(ch), images, prev, next, imageHeaders: imageHeaders() }
+export function parseChapter(data: Json, ref: string): ChapterContent {
+  const [slug] = splitOnce(ref)
+  const images: string[] = (data.pages?.pages ?? []).map((p: Json) => p.src).filter(Boolean)
+  if (!images.length) throw new UpstreamError(data.gated || data.locked ? 'chapter Komiku terkunci' : 'gambar chapter Komiku tidak ditemukan')
+  const link = (c: Json | null | undefined) => (c ? cid(KEY, `${slug}:${chapterKey(slug, c.number)}`) : null)
+  return { id: cid(KEY, ref), seriesId: sid(KEY, slug), number: String(data.chapter.number), images, prev: link(data.chapter.prev), next: link(data.chapter.next), imageHeaders: imageHeaders() }
 }
 
 const imageHeaders = (): Record<string, string> => ({ 'user-agent': UA, referer: `${BASE}/`, accept: 'image/avif,image/webp,image/*,*/*;q=0.8' })
@@ -216,24 +211,28 @@ export function createKomiku(): ProviderAdapter {
       } catch (e) {
         failure = e
       }
-      if (!items.length && page === 1) items = await http(`${BASE}/`).then(parseHomeLatest).catch(() => [])
+      if (!items.length && page === 1) items = await http(`${LEGACY}/`).then(parseHomeLatest).catch(() => [])
       if (!items.length && failure) throw failure
       return items.slice(0, limit)
     },
     browse,
     catalog: ({ page }) => list(page, { orderby: ORDERBY.latest }),
-    listGenres: async () => parseGenres(await http(`${BASE}/pustaka/`)),
+    listGenres: async () => parseGenres(await http(`${LEGACY}/pustaka/`)),
     async detail(ref) {
-      const d = parseDetail(await http(`${BASE}/manga/${pathSegment(ref)}/`), ref)
-      // Kalau halaman detail tidak memuat penulis, ambil dari halaman chapter pertama
-      const first = d.chapters[d.chapters.length - 1]
-      if (!d.author && first) {
-        const slug = splitOnce(first.id.slice(KEY.length + 1))[1]
-        d.author = await http(`${BASE}/${pathSegment(slug)}/`).then(parseAuthor).catch(() => '')
+      const slug = pathSegment(ref)
+      const [page, list] = await Promise.all([http(`${BASE}/manga/${slug}/__data.json`), http(`${BASE}/api/comics/${slug}/chapters`)])
+      let chapters: Json[] = []
+      try {
+        chapters = JSON.parse(list).chapters ?? []
+      } catch {
+        throw new UpstreamError('daftar chapter Komiku bukan JSON')
       }
-      return d
+      return parseDetail(pageData(page, 'comic').comic, chapters, ref)
     },
-    chapter: async ref => parseChapter(await http(`${BASE}/${pathSegment(splitOnce(ref)[1])}/`), ref),
+    chapter: async ref => {
+      const [slug] = splitOnce(ref)
+      return parseChapter(pageData(await http(`${BASE}/${pathSegment(`${slug}-chapter-${Number(numberOf(splitOnce(ref)[1]))}`)}/__data.json`), 'chapter'), ref)
+    },
     imageHeaders
   }
 }

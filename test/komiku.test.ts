@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseAuthor, parseCards, parseChapter, parseDetail, parseGenres, parseHomeLatest } from '../src/providers/komiku.js'
+import { pageData, parseCards, parseChapter, parseDetail, parseGenres, parseHomeLatest } from '../src/providers/komiku.js'
 
 test('komiku: kartu daftar', () => {
   const [c] = parseCards(`<div class="bge"><div class="bgei"><a href="/manga/abc/"><div class="tpe1_inf"><b>Manhwa</b> Action</div><img data-src="https://t.komiku.org/a.jpg"></a></div>
@@ -9,17 +9,11 @@ test('komiku: kartu daftar', () => {
 })
 
 test('komiku: detail dan gambar chapter', () => {
-  const d = parseDetail(`<div id="Judul"><h1>Komik Abc</h1></div><table id="Daftar_Chapter"><tr itemprop="itemListElement"><td><a itemprop="url" href="/abc-chapter-2/"><span>Chapter 2</span></a></td><td class="tanggalseries">05/12/2026</td></tr></table>`, 'abc')
-  assert.equal(d.title, 'Abc')
-  assert.equal(d.chapters[0].id, 'komiku:abc:abc-chapter-2')
-  assert.equal(d.chapters[0].date, '2026-12-05T00:00:00.000Z')
-  const c = parseChapter(`<div id="Baca_Komik"><img src="https://img.komiku.org/upload/1.webp"></div><a class="next" href="/abc-chapter-3/">n</a>`, 'abc:abc-chapter-2')
-  assert.equal(c.images.length, 1)
-  assert.equal(c.next, 'komiku:abc:abc-chapter-3')
-})
-
-test('komiku: penulis dari schema.org', () => {
-  assert.equal(parseAuthor('<span itemprop="author" itemscope itemtype="https://schema.org/Organization"><meta itemprop="name" content="Masakuni Iezumi"></span>'), 'Masakuni Iezumi')
+  const body = JSON.stringify({ nodes: [null, { data: [{ comic: 1 }, { title: 2 }, 'Abc'] }] })
+  const d = parseDetail(pageData(body, 'comic').comic, [{ number: 2, published_at: '2026-12-05T00:00:00.000Z' }, { number: 10.5 }], 'abc')
+  assert.deepEqual([d.title, d.chapters[0].id, d.chapters[1].date], ['Abc', 'komiku:abc:abc-chapter-10-5', '2026-12-05T00:00:00.000Z'])
+  const c = parseChapter({ chapter: { number: 2, prev: null, next: { number: 3 } }, pages: { pages: [{ src: 'https://x/1.webp' }] } }, 'abc:abc-chapter-2')
+  assert.deepEqual([c.images.length, c.prev, c.next], [1, null, 'komiku:abc:abc-chapter-3'])
 })
 
 test('komiku: terbaru dari beranda, genre', () => {
