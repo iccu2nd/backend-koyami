@@ -3,6 +3,7 @@ import { ValidationError } from '../core/errors.js'
 import { isPremiumSql, premiumCoins, premiumXp, visibleFrame } from '../core/premium.js'
 import { PROVIDER_KEYS, type ProviderKey } from '../core/types.js'
 import { CHAPTER_COIN_MIN_SECS, COIN_REWARDS, MAX_COINS, chapterCoins, streakBonus } from '../core/coins.js'
+import { applyShields } from './shield.js'
 import { CLIENT_KINDS, XP_RULES, levelFor, streakOf, seasonWindow, type Streak, type XpKind } from '../core/xp.js'
 
 const REF_RE = /^[a-z0-9_-]{2,20}:[^\s]{1,300}$/i
@@ -119,6 +120,7 @@ export class XpService {
   }
 
   private async markReadDay(userId: number): Promise<boolean> {
+    await applyShields(this.pool, userId)
     const res = await this.pool.query(
       `INSERT INTO read_days (user_id, day) VALUES ($1::int, (now() AT TIME ZONE 'Asia/Jakarta')::date) ON CONFLICT DO NOTHING`,
       [userId]
@@ -127,6 +129,7 @@ export class XpService {
   }
 
   async streak(userId: number, now = Date.now()): Promise<Streak> {
+    await applyShields(this.pool, userId)
     const { rows } = await this.pool.query(
       `SELECT to_char(day, 'YYYY-MM-DD') AS d FROM read_days WHERE user_id = $1::int ORDER BY day DESC LIMIT 1000`,
       [userId]

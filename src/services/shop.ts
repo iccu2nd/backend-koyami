@@ -2,8 +2,9 @@ import type { Pool } from 'pg'
 import { AppError, ConflictError, NotFoundError, ValidationError } from '../core/errors.js'
 import { CARDS, discountable, FRAMES, isPremiumSql, premiumPrice, THEMES } from '../core/premium.js'
 import { inTx, postCoins } from './coins.js'
+import { freeLeftSql, MAX_SHIELDS } from './shield.js'
 
-export const ITEM_KINDS = ['premium', 'frame', 'theme', 'card'] as const
+export const ITEM_KINDS = ['premium', 'frame', 'theme', 'card', 'shield', 'ticket'] as const
 export type ItemKind = (typeof ITEM_KINDS)[number]
 const ITEM_ID_RE = /^[a-z0-9_]{2,40}$/
 const REQUEST_ID_RE = /^[A-Za-z0-9_-]{8,64}$/
@@ -60,6 +61,12 @@ export function checkPayload(kind: string, payload: unknown): Record<string, unk
     if (!(CARDS as readonly unknown[]).includes(p.id)) throw new ValidationError(`card: payload.id harus salah satu dari ${CARDS.join(', ')}`)
     return { id: p.id }
   }
+  if (kind === 'shield') return {}
+  if (kind === 'ticket') {
+    const chapters = Number(p.chapters)
+    if (!Number.isInteger(chapters) || chapters < 1 || chapters > 100) throw new ValidationError('ticket: payload.chapters harus bilangan bulat 1–100')
+    return { chapters }
+  }
   throw new ValidationError(`kind harus salah satu dari ${ITEM_KINDS.join(', ')}`)
 }
 
@@ -82,13 +89,13 @@ const toItem = (r: Record<string, unknown>, owned: string[]): ShopItem => {
 export class ShopService {
   constructor(private readonly pool: Pool) {}
 
-  async list(userId: number | null): Promise<{ coins: number | null; items: ShopItem[] }> {
+  async list(userId: number | null): Promise<{ coins: number | null; shields: number; freeShields: number; tickets: number; items: ShopItem[] }> {
     const [items, me] = await Promise.all([
       this.pool.query('SELECT id, kind, name, description, price, payload FROM shop_items WHERE active ORDER BY sort, id'),
-      userId ? this.pool.query(`SELECT coins, owned_styles, ${isPremiumSql()} AS prem FROM users WHERE id = $1`, [userId]) : Promise.resolve({ rows: [] as Record<string, unknown>[] })
+      userId ? this.pool.query(`SELECT coins, owned_styles, streak_shields, ${freeLeftSql} AS free_shields, dl_tickets, ${isPremiumSql()} AS prem FROM users WHERE id = $1`, [userId]) : Promise.resolve({ rows: [] as Record<string, unknown>[] })
     ])
     const owned = (me.rows[0]?.owned_styles as string[] | undefined) ?? []
-    return { coins: me.rows[0] ? Number(me.rows[0].coins) : null, items: items.rows.map(r => withDiscount(toItem(r, owned), me.rows[0]?.prem === true)) }
+    return { coins: me.rows[0] ? Number(me.rows[0].coins) : null, shields: Number(me.rows[0]?.streak_shields ?? 0), freeShields: Number(me.rows[0]?.free_shields ?? 0), tickets: Number(me.rows[0]?.dl_tickets ?? 0), items: items.rows.map(r => withDiscount(toItem(r, owned), me.rows[0]?.prem === true)) }
   }
 
   async buy(userId: number, itemId: unknown, requestId?: unknown): Promise<BuyResult> {
@@ -97,7 +104,7 @@ export class ShopService {
     const reqId = typeof requestId === 'string' ? requestId : null
 
     return inTx(this.pool, async c => {
-      const u = await c.query(`SELECT coins, premium, owned_styles, ${isPremiumSql()} AS prem FROM users WHERE id = $1 FOR UPDATE`, [userId])
+      const u = await c.query(`SELECT coins, premium, owned_styles, streak_shields, ${isPremiumSql()} AS prem FROM users WHERE id = $1 FOR UPDATE`, [userId])
       if (!u.rows[0]) throw new NotFoundError('Akun tidak ditemukan')
       const owned = (u.rows[0].owned_styles as string[] | null) ?? []
       const it = await c.query('SELECT id, kind, name, description, price, payload FROM shop_items WHERE id = $1 AND active', [itemId])
@@ -111,6 +118,8 @@ export class ShopService {
       }
       if (item.owned) throw new ConflictError('Kamu sudah memiliki item ini')
       if (item.kind === 'premium' && u.rows[0].premium === true) throw new ConflictError('Akunmu sudah Koyami Plus permanen')
+      if (item.kind === 'shield' && Number(u.rows[0].streak_shields) >= MAX_SHIELDS) throw new ConflictError(`Pelindung Streak sudah penuh (maksimal ${MAX_SHIELDS})`)
+      if (item.kind === 'ticket' && u.rows[0].prem === true) throw new ConflictError('Akun Premium sudah bisa unduh tanpa batas')
       let payload: Record<string, unknown>
       try {
         payload = checkPayload(item.kind, item.payload)
@@ -123,11 +132,15 @@ export class ShopService {
 
       if (item.kind === 'premium') {
         await c.query(`UPDATE users SET premium_until = GREATEST(COALESCE(premium_until, now()), now()) + make_interval(days => $2::int) WHERE id = $1`, [userId, payload.days])
+      } else if (item.kind === 'shield') {
+        await c.query('UPDATE users SET streak_shields = streak_shields + 1 WHERE id = $1', [userId])
+      } else if (item.kind === 'ticket') {
+        await c.query('UPDATE users SET dl_tickets = dl_tickets + $2::int WHERE id = $1', [userId, payload.chapters])
       } else {
         await c.query('UPDATE users SET owned_styles = array_append(owned_styles, $2::text) WHERE id = $1', [userId, ownedKey(item.kind, payload)])
       }
       await c.query('INSERT INTO shop_purchases (user_id, item_id, item_name, kind, price) VALUES ($1, $2, $3, $4, $5)', [userId, item.id, item.name, item.kind, item.price])
-      return { duplicate: false, balance: posted.balance, item: { ...item, owned: item.kind !== 'premium' } }
+      return { duplicate: false, balance: posted.balance, item: { ...item, owned: ownedKey(item.kind, payload) !== null } }
     })
   }
 
