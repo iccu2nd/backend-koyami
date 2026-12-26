@@ -1,6 +1,7 @@
 import type { FastifyBaseLogger } from 'fastify'
 import type { Config } from '../config.js'
 import { CircuitBreaker, isVariantTitle, normTitle, parseId, slugify, withDeadline } from '../core/util.js'
+import { traced } from '../core/trace.js'
 import type { Cache, CacheState } from '../core/cache.js'
 import { NotFoundError, TimeoutError, UnavailableError, UpstreamError, ValidationError, normalizeError } from '../core/errors.js'
 import type {
@@ -150,16 +151,22 @@ export class ScraperService {
     }
   }
 
-  async health(): Promise<{ key: ProviderKey; name: string; baseUrl: string; active: boolean; step: string; error: string; ms: number }[]> {
+  async health(): Promise<{ key: ProviderKey; name: string; baseUrl: string; active: boolean; step: string; error: string; ms: number; log: string[] }[]> {
     return Promise.all([...this.adapters.values()].map(async a => {
       const start = Date.now()
       let step = 'daftar'
+      const log: string[] = []
       const probe = async () => {
-        const [first] = await a.latest({ page: 1, limit: 3 })
-        if (!first) throw new Error('daftar komik kosong')
+        const items = await a.latest({ page: 1, limit: 3 })
+        if (!items.length) throw new Error('daftar komik kosong')
         step = 'detail'
-        const detail = await a.detail(parseId(first.id).ref)
-        const chapter = detail.chapters[0]
+        let chapter: SeriesDetail['chapters'][number] | undefined
+        for (const item of items) {
+          log.push(`Tes: ${item.title}`)
+          const { chapters } = await a.detail(parseId(item.id).ref)
+          log.push(`Chapter terbaca: ${chapters.length}`)
+          if ((chapter = chapters[0])) break
+        }
         if (!chapter) throw new Error('daftar chapter kosong')
         step = 'gambar'
         if (!(await a.chapter(parseId(chapter.id).ref)).images.length) throw new Error('gambar kosong')
@@ -167,11 +174,11 @@ export class ScraperService {
       }
       let error = ''
       try {
-        await withDeadline(probe(), 15_000)
+        await withDeadline(traced(log, probe), 15_000)
       } catch (e) {
         error = String((e as Error)?.message || e).slice(0, 200)
       }
-      return { key: a.key, name: a.name, baseUrl: a.baseUrl, active: !error, step, error, ms: Date.now() - start }
+      return { key: a.key, name: a.name, baseUrl: a.baseUrl, active: !error, step, error, ms: Date.now() - start, log }
     }))
   }
 
