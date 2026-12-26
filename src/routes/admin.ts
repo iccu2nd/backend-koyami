@@ -29,6 +29,8 @@ export const adminRoutes: FastifyPluginAsync<{
   }
   const strict = { rateLimit: { max: 60, timeWindow: '1 minute' } }
 
+  app.get('/admin/providers/health', { onRequest: guard, config: { rateLimit: { max: 6, timeWindow: '1 minute' } }, schema: { hide: true } }, async () => ({ data: await svc.health() }))
+
   app.get('/admin/stats', { onRequest: guard, config: strict, schema: { hide: true } }, async () => {
     return { data: await store.adminStats() }
   })

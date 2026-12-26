@@ -150,6 +150,31 @@ export class ScraperService {
     }
   }
 
+  async health(): Promise<{ key: ProviderKey; name: string; baseUrl: string; active: boolean; step: string; error: string; ms: number }[]> {
+    return Promise.all([...this.adapters.values()].map(async a => {
+      const start = Date.now()
+      let step = 'daftar'
+      const probe = async () => {
+        const [first] = await a.latest({ page: 1, limit: 3 })
+        if (!first) throw new Error('daftar komik kosong')
+        step = 'detail'
+        const detail = await a.detail(parseId(first.id).ref)
+        const chapter = detail.chapters[0]
+        if (!chapter) throw new Error('daftar chapter kosong')
+        step = 'gambar'
+        if (!(await a.chapter(parseId(chapter.id).ref)).images.length) throw new Error('gambar kosong')
+        step = 'ok'
+      }
+      let error = ''
+      try {
+        await withDeadline(probe(), 15_000)
+      } catch (e) {
+        error = String((e as Error)?.message || e).slice(0, 200)
+      }
+      return { key: a.key, name: a.name, baseUrl: a.baseUrl, active: !error, step, error, ms: Date.now() - start }
+    }))
+  }
+
   private adapter(key: ProviderKey): ProviderAdapter {
     const a = this.adapters.get(key)
     if (!a) throw new ValidationError(`Provider "${key}" tidak aktif`)
