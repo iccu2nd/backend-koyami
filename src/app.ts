@@ -24,6 +24,7 @@ import { FriendService } from './services/friends.js'
 import { Hub } from './services/hub.js'
 import { commentRoutes } from './routes/comments.js'
 import { stickerRoutes, storageRoutes, systemRoutes } from './routes/misc.js'
+import { shareRoutes } from './routes/share.js'
 import { StorageManager } from './services/storage/manager.js'
 import { AnnouncementRepo } from './services/announcements.js'
 import { PopupRepo } from './services/popups.js'
@@ -198,6 +199,7 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
     await app.register(websocket, { options: { maxPayload: 1024 } })
   }
   await app.register(systemRoutes, { store, redis, storage })
+  await app.register(shareRoutes, { svc })
   await app.register(
     async v1 => {
       await v1.register(catalogRoutes, { svc })
