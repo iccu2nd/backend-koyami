@@ -34,7 +34,7 @@ function fakeDb(users: Record<number, Partial<U>>) {
       if (sql === 'COMMIT') return (snap = null), { rows: [] }
       if (sql === 'ROLLBACK') return (snap && load(snap), (snap = null), { rows: [] })
       const u = state.users.get(Number(p[0]))
-      if (/SELECT coins, premium, owned_styles FROM users/.test(sql)) return { rows: u ? [{ coins: u.coins, premium: u.premium, owned_styles: u.owned }] : [] }
+      if (/SELECT coins, premium, owned_styles, .* AS prem FROM users/.test(sql)) return { rows: u ? [{ coins: u.coins, premium: u.premium, owned_styles: u.owned, prem: premiumNow(u) }] : [] }
       if (/SELECT coins FROM users WHERE id = \$1 FOR UPDATE/.test(sql)) return { rows: u ? [{ coins: u.coins }] : [] }
       if (/AS premium FROM users/.test(sql)) return { rows: u ? [{ premium: premiumNow(u) }] : [] }
       if (/FROM shop_items WHERE id = \$1 AND active/.test(sql)) return { rows: items.has(p[0]) ? [items.get(p[0])] : [] }

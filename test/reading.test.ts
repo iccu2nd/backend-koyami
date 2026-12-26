@@ -25,7 +25,7 @@ test('reading.list: hasMore, urutan dari DB, cover dari katalog, before diterusk
   let args: any[] = []
   const svc = new ReadingService({ query: async (_s: string, p: any[]) => ((args = p), { rows }) } as any)
   const out = await svc.list(9, 2, 1_700_000_000_999)
-  assert.deepEqual(args, [9, 1_700_000_000_999, 3])
+  assert.deepEqual(args, [9, 1_700_000_000_999, 3, false])
   assert.equal(out.hasMore, true)
   assert.deepEqual(out.items.map(i => i.seriesId), ['lumos:s3', 'lumos:s2'])
   assert.equal(out.items[0].readAt, 1_700_000_000_003)

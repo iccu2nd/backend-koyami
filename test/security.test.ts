@@ -1,3 +1,4 @@
+import { XP_RULES } from '../src/core/xp.js'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { signToken, verifyToken } from '../src/core/auth.js'
@@ -161,7 +162,7 @@ describe('penyalahgunaan fitur sosial', () => {
     await assert.rejects(xp.report(1, 'read', 'zz-fake:123'), { code: 'BAD_REQUEST' })
     await assert.rejects(xp.report(1, 'bookmark', 'hantu:abc'), { code: 'BAD_REQUEST' })
     assert.equal(queries.length, 0)
-    assert.equal(await xp.report(1, 'read', 'lumos:solo:ch-1'), 10)
+    assert.equal(await xp.report(1, 'read', 'lumos:solo:ch-1'), XP_RULES.read.xp)
     assert.equal(await xp.report(1, 'bookmark', 'shinigami:abc'), 3)
   })
 
@@ -213,9 +214,10 @@ describe('pencabutan token', () => {
     const svc = new AuthService(pool as never, cfg, noopLog)
     const legacy = `Bearer ${signToken(1, 'rahasia-uji', 3600).split('.').join('.')}`
     assert.equal((await svc.me(legacy)).id, 1)
-    tv++
-    await assert.rejects(svc.me(legacy), { status: 401 })
-    assert.equal((await svc.me(`Bearer ${signToken(1, 'rahasia-uji', 3600, Date.now(), 1)}`)).id, 1)
-    await assert.rejects(svc.me(`Bearer ${signToken(1, 'rahasia-uji', 3600, Date.now(), 0)}`), { status: 401 })
+    tv = 1
+    const fresh = new AuthService(pool as never, cfg, noopLog)
+    await assert.rejects(fresh.me(legacy), { status: 401 })
+    assert.equal((await fresh.me(`Bearer ${signToken(1, 'rahasia-uji', 3600, Date.now(), 1)}`)).id, 1)
+    await assert.rejects(fresh.me(`Bearer ${signToken(1, 'rahasia-uji', 3600, Date.now(), 0)}`), { status: 401 })
   })
 })

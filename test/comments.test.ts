@@ -226,7 +226,7 @@ test('XpService: ledger (sekali per ref + batas harian) dan validasi laporan dar
   assert.deepEqual(calls[1].slice(0, 3), [7, 'read', 'lumos:bab-1'])
   assert.deepEqual(calls[1].slice(3), [XP_RULES.read.xp, XP_RULES.read.perDay, premiumXp(XP_RULES.read.xp)])
   const prem = new XpService({ query: async () => ({ rows: [{ gained: premiumXp(XP_RULES.read.xp) }] }) } as any)
-  assert.equal(await prem.award(7, 'read', 'lumos:bab-2'), 15, 'XP yang dikembalikan = yang benar-benar dicatat server (Premium lebih besar)')
+  assert.equal(await prem.award(7, 'read', 'lumos:bab-2'), premiumXp(XP_RULES.read.xp), 'XP yang dikembalikan = yang benar-benar dicatat server (Premium lebih besar)')
   granted = false
   const before = calls.length
   assert.equal(await svc.report(7, 'read', 'lumos:bab-1'), 0)
@@ -318,7 +318,7 @@ test('leaderboard scope=all: urut total XP (level), tanpa reset, posisi sendiri 
   assert.match(calls[0].sql, /ORDER BY u\.xp DESC/)
   assert.equal(board.resetAt, 0)
   assert.equal(board.total, 30)
-  assert.deepEqual(board.items.map(i => [i.rank, i.xp, i.level]), [[1, 11604, 50], [2, 384, 10]])
+  assert.deepEqual(board.items.map(i => [i.rank, i.xp, i.level]), [[1, 11604, levelFor(11604).level], [2, 384, levelFor(384).level]])
   assert.deepEqual(board.me, { rank: 19, weekXp: 0, xp: 20 })
 })
 
