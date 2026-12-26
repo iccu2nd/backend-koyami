@@ -2,6 +2,15 @@ import type { Pool, PoolClient } from 'pg'
 import { AppError, NotFoundError, ValidationError } from '../core/errors.js'
 import { MAX_COINS } from '../core/coins.js'
 
+export interface Mission {
+  id: string
+  title: string
+  target: number
+  reward: number
+  progress: number
+  claimed: boolean
+}
+
 export class InsufficientCoinsError extends AppError {
   constructor() {
     super(402, 'INSUFFICIENT_COINS', 'Coins tidak cukup')
@@ -51,7 +60,59 @@ export async function postCoins(c: Q, userId: number, delta: number, kind: strin
   return { balance: next }
 }
 
+/** Misi harian (reset 00.00 WIB). Progres dihitung dari data server, bukan dari laporan app. */
+export const MISSIONS = [
+  { id: 'daily', title: 'Buka aplikasi hari ini', target: 1, reward: 5, src: 'daily' },
+  { id: 'read5', title: 'Baca 5 chapter', target: 5, reward: 10, src: 'chapter' },
+  { id: 'read15', title: 'Baca 15 chapter', target: 15, reward: 20, src: 'chapter' },
+  { id: 'read30', title: 'Baca 30 chapter', target: 30, reward: 30, src: 'chapter' },
+  { id: 'comment', title: 'Tulis 1 komentar', target: 1, reward: 5, src: 'comment' },
+  { id: 'comment3', title: 'Tulis 3 komentar', target: 3, reward: 10, src: 'comment' },
+  { id: 'bookmark', title: 'Simpan 1 komik', target: 1, reward: 5, src: 'bookmark' },
+  { id: 'bookmark3', title: 'Simpan 3 komik', target: 3, reward: 10, src: 'bookmark' },
+  { id: 'liked3', title: 'Dapat 3 suka di komentar', target: 3, reward: 10, src: 'liked' }
+] as const
+
+const TODAY = `(now() AT TIME ZONE 'Asia/Jakarta')::date`
+
 export class CoinService {
+  async missions(userId: number, c: Q = this.pool): Promise<Mission[]> {
+    const { rows } = await c.query(
+      `SELECT
+         (SELECT count(*) FROM coin_transactions WHERE user_id = $1::int AND kind = 'chapter' AND (created_at AT TIME ZONE 'Asia/Jakarta')::date = ${TODAY}) AS chapter,
+         (SELECT count(*) FROM xp_events WHERE user_id = $1::int AND kind = 'comment' AND day = ${TODAY}) AS comment,
+         (SELECT count(*) FROM xp_events WHERE user_id = $1::int AND kind = 'bookmark' AND day = ${TODAY}) AS bookmark,
+         (SELECT count(*) FROM xp_events WHERE user_id = $1::int AND kind = 'daily' AND day = ${TODAY}) AS daily,
+         (SELECT count(*) FROM xp_events WHERE user_id = $1::int AND kind = 'liked' AND day = ${TODAY}) AS liked,
+         ARRAY(SELECT ref FROM coin_transactions WHERE user_id = $1::int AND kind = 'mission' AND ref LIKE ${TODAY}::text || ':%') AS claimed`,
+      [userId]
+    )
+    const row = rows[0] ?? {}
+    const claimed: string[] = row.claimed ?? []
+    return MISSIONS.map(m => ({
+      id: m.id,
+      title: m.title,
+      target: m.target,
+      reward: m.reward,
+      progress: Math.min(m.target, Number(row[m.src] ?? 0)),
+      claimed: claimed.some(ref => ref.endsWith(':' + m.id))
+    }))
+  }
+
+  async claimMission(userId: number, id: string): Promise<{ reward: number; balance: number }> {
+    return inTx(this.pool, async c => {
+      await c.query('SELECT 1 FROM users WHERE id = $1::int FOR UPDATE', [userId])
+      const m = (await this.missions(userId, c)).find(x => x.id === id)
+      if (!m) throw new NotFoundError('Misi tidak ditemukan')
+      if (m.claimed) throw new ValidationError('Hadiah misi ini sudah diklaim')
+      if (m.progress < m.target) throw new ValidationError('Misi belum selesai')
+      const day = (await c.query(`SELECT ${TODAY}::text AS d`)).rows[0].d
+      const res = await postCoins(c, userId, m.reward, 'mission', `${day}:${m.id}`, `Misi: ${m.title}`)
+      if (!res) throw new ValidationError('Hadiah misi ini sudah diklaim')
+      return { reward: m.reward, balance: res.balance }
+    })
+  }
+
   constructor(private readonly pool: Pool) {}
 
   async balance(userId: number): Promise<number> {

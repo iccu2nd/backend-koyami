@@ -154,6 +154,28 @@ export const coinRoutes: FastifyPluginAsync<{ auth: AuthService; coins: CoinServ
   )
 
   app.get(
+    '/missions',
+    { schema: { tags: ['shop'], summary: 'Misi harian dan progresnya' }, config: { rateLimit: { max: 60, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      const me = await auth.me(req.headers.authorization)
+      void reply.header('cache-control', 'private, no-store')
+      return { data: await coins.missions(me.id) }
+    }
+  )
+
+  app.post(
+    '/missions/:id/claim',
+    {
+      schema: { tags: ['shop'], summary: 'Klaim hadiah misi', params: { type: 'object', required: ['id'], properties: { id: { type: 'string', maxLength: 20 } } } },
+      config: { rateLimit: { max: 30, timeWindow: '1 minute' } }
+    },
+    async req => {
+      const me = await auth.me(req.headers.authorization)
+      return { data: await coins.claimMission(me.id, (req.params as { id: string }).id) }
+    }
+  )
+
+  app.get(
     '/coins/history',
     {
       schema: {
