@@ -25,6 +25,7 @@ import { Hub } from './services/hub.js'
 import { commentRoutes } from './routes/comments.js'
 import { stickerRoutes, storageRoutes, systemRoutes } from './routes/misc.js'
 import { shareRoutes } from './routes/share.js'
+import { webRoutes } from './routes/web.js'
 import { StorageManager } from './services/storage/manager.js'
 import { AnnouncementRepo } from './services/announcements.js'
 import { PopupRepo } from './services/popups.js'
@@ -193,13 +194,13 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
     void reply.code(404).send({ error: { code: 'ROUTE_NOT_FOUND', message: 'Route not found' } })
   })
 
-  app.get('/', { schema: { hide: true } }, async (_req, reply) => (docs ? reply.redirect('/docs') : reply.send({ name: 'Unified Scraper API' })))
   if (!cfg.serverless) {
     const { default: websocket } = await import('@fastify/websocket')
     await app.register(websocket, { options: { maxPayload: 1024 } })
   }
   await app.register(systemRoutes, { store, redis, storage })
   await app.register(shareRoutes, { svc })
+  await app.register(webRoutes, { svc })
   await app.register(
     async v1 => {
       await v1.register(catalogRoutes, { svc })
