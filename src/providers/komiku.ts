@@ -81,42 +81,6 @@ export function parseCards(html: string): SeriesSummary[] {
   return [...out.values()]
 }
 
-// Kartu beranda: <article class="ls2">
-function parseHomeCards(html: string): SeriesSummary[] {
-  const out = new Map<string, SeriesSummary>()
-  for (const [, box] of html.matchAll(/<article\b[^>]*class=["'][^"']*\bls2\b[^"']*["'][^>]*>([\s\S]*?)<\/article>/gi)) {
-    const links = [...box.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)].map(m => ({ tag: m[1], url: abs(attr(m[1], 'href')), inner: m[2] }))
-    const main = links.find(l => mangaSlug(l.url))
-    const slug = main && mangaSlug(main.url)
-    const title = text(box.match(/<h3\b[^>]*>([\s\S]*?)<\/h3>/i)?.[1])
-    if (!slug || !title) continue
-    const img = box.match(/<img\b[^>]*>/i)?.[0]
-    const type = box.match(/(?:alt|title)=["']Baca (?:Komik )?(Manga|Manhwa|Manhua)\b/i)?.[1]?.toLowerCase() ?? null
-    const chapter = links.map(l => chapterSlug(l.url)).find(Boolean)
-    const id = sid(KEY, slug)
-    if (out.has(id)) continue
-    out.set(id, {
-      id, provider: KEY, title, cover: img ? imgSrc(img) : '', url: `${BASE}/manga/${slug}/`,
-      type, status: null, genres: [], rating: null, chapterCount: null, latestChapter: chapter ? numberOf(chapter) || null : null, sources: [{ provider: KEY, id }]
-    })
-  }
-  return [...out.values()]
-}
-
-// Hanya bagian "Baca Komik Terbaru", tanpa Peringkat / Baru Ditambahkan
-export function parseHomeLatest(html: string): SeriesSummary[] {
-  const start = html.search(/<section\b[^>]*id=["']Terbaru["']/i)
-  if (start < 0) return []
-  return parseHomeCards(html.slice(start).split(/<\/section>/i)[0])
-}
-
-export function parseGenres(html: string): string[] {
-  const select = html.match(/<select\b[^>]*name=["']genre["'][^>]*>([\s\S]*?)<\/select>/i)?.[1] ?? ''
-  const options = [...select.matchAll(/<option\b[^>]*value=["'][a-z0-9-]+["'][^>]*>([^<]+)<\/option>/gi)].map(m => text(m[1]))
-  // Genre tanpa judul "(0)" dibuang
-  return [...new Set(options.filter(o => !/\(0\)$/.test(o)).map(o => o.replace(/\s*\([\d.,]+\)$/, '')).filter(Boolean))]
-}
-
 const statusOf = (v: string): SeriesStatus | null => (/hiatus/i.test(v) ? 'hiatus' : /end|tamat|complete|selesai/i.test(v) ? 'completed' : /ongoing|berjalan/i.test(v) ? 'ongoing' : null)
 
 const dateOf = (v: string): string | null => {
@@ -124,12 +88,6 @@ const dateOf = (v: string): string | null => {
   if (!m) return null
   const d = new Date(Date.UTC(Number(m[3]), Number(m[2]) - 1, Number(m[1])))
   return Number.isNaN(d.getTime()) ? null : d.toISOString()
-}
-
-// Nama penulis dari markup schema.org (itemprop="author"); nama situs diabaikan
-export function parseAuthor(html: string): string {
-  const name = text(html.match(/itemprop=["']author["'][^>]*>\s*<meta\b[^>]*itemprop=["']name["'][^>]*content=["']([^"']*)["']/i)?.[1])
-  return /^komiku$/i.test(name) ? '' : name
 }
 
 export function parseDetail(html: string, slug: string): SeriesDetail {
@@ -154,14 +112,13 @@ export function parseDetail(html: string, slug: string): SeriesDetail {
   const genres = [...new Set([...list.matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/gi)].map(m => text(m[1])).filter(Boolean))]
   const og = html.match(/<meta\b[^>]*property=["']og:image["'][^>]*>/i)?.[0]
   const id = sid(KEY, slug)
-  const synopsis = text(html.match(/<p\b[^>]*class=["'][^"']*\bdesc\b[^"']*["'][^>]*>([\s\S]*?)<\/p>/i)?.[1])
   const type = (info['jenis komik'] ?? info['tipe'] ?? '').toLowerCase()
   return {
     id, provider: KEY, title: title || slug, cover: abs(og && attr(og, 'content')), url: `${BASE}/manga/${slug}/`,
     type: type || null, status: statusOf(info['status'] ?? ''), genres, rating: null,
     chapterCount: chapters.length, latestChapter: chapters[0]?.number ?? null, sources: [{ provider: KEY, id }],
-    synopsis,
-    author: info['pengarang'] || info['komikus'] || info['penulis'] || info['author'] || parseAuthor(html), artist: '', year: null, chapters
+    synopsis: text(html.match(/<p\b[^>]*class=["'][^"']*\bdesc\b[^"']*["'][^>]*>([\s\S]*?)<\/p>/i)?.[1]),
+    author: info['pengarang'] ?? info['author'] ?? '', artist: '', year: null, chapters
   }
 }
 
@@ -207,32 +164,16 @@ export function createKomiku(): ProviderAdapter {
     name: 'Komiku',
     baseUrl: BASE,
     search: (q, { page }) => list(page, { post_type: 'manga', s: q }),
-    // Halaman 1: kalau API gagal atau kosong, pakai bagian "Terbaru" di beranda
-    latest: async ({ page, limit }) => {
-      let items: SeriesSummary[] = []
-      let failure: unknown
-      try {
-        items = await list(page, { orderby: ORDERBY.latest })
-      } catch (e) {
-        failure = e
-      }
-      if (!items.length && page === 1) items = await http(`${BASE}/`).then(parseHomeLatest).catch(() => [])
-      if (!items.length && failure) throw failure
-      return items.slice(0, limit)
-    },
+    latest: async ({ page, limit }) => (await list(page, { orderby: ORDERBY.latest })).slice(0, limit),
     browse,
     catalog: ({ page }) => list(page, { orderby: ORDERBY.latest }),
-    listGenres: async () => parseGenres(await http(`${BASE}/pustaka/`)),
-    async detail(ref) {
-      const d = parseDetail(await http(`${BASE}/manga/${pathSegment(ref)}/`), ref)
-      // Kalau halaman detail tidak memuat penulis, ambil dari halaman chapter pertama
-      const first = d.chapters[d.chapters.length - 1]
-      if (!d.author && first) {
-        const slug = splitOnce(first.id.slice(KEY.length + 1))[1]
-        d.author = await http(`${BASE}/${pathSegment(slug)}/`).then(parseAuthor).catch(() => '')
-      }
-      return d
+    async listGenres() {
+      const html = await http(`${BASE}/pustaka/`)
+      const select = html.match(/<select\b[^>]*name=["']genre["'][^>]*>([\s\S]*?)<\/select>/i)?.[1] ?? ''
+      const options = [...select.matchAll(/<option\b[^>]*value=["'][a-z0-9-]+["'][^>]*>([^<]+)<\/option>/gi)]
+      return [...new Set(options.map(m => text(m[1]).replace(/\s*\(\d+\)$/, '')).filter(Boolean))]
     },
+    detail: async ref => parseDetail(await http(`${BASE}/manga/${pathSegment(ref)}/`), ref),
     chapter: async ref => parseChapter(await http(`${BASE}/${pathSegment(splitOnce(ref)[1])}/`), ref),
     imageHeaders
   }

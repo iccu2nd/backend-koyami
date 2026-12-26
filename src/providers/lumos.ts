@@ -11,7 +11,7 @@ import type {
 } from '../core/types.js'
 
 const KEY = 'lumos'
-const BASES = ['https://01.lumosgg.top', 'https://02.lumosgg.com', 'https://lumoskomik.com']
+const BASES = ['https://03.lumosgg.com', 'https://02.lumosgg.com', 'https://lumoskomik.com']
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36'
 const ATTEMPT_MS = 4000
 const HEDGE_MS = 1500
