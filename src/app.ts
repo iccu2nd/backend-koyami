@@ -193,13 +193,12 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
     void reply.code(404).send({ error: { code: 'ROUTE_NOT_FOUND', message: 'Route not found' } })
   })
 
-  app.get('/', { schema: { hide: true } }, async (_req, reply) => (docs ? reply.redirect('/docs') : reply.send({ name: 'Unified Scraper API' })))
   if (!cfg.serverless) {
     const { default: websocket } = await import('@fastify/websocket')
     await app.register(websocket, { options: { maxPayload: 1024 } })
   }
   await app.register(systemRoutes, { store, redis, storage })
-  await app.register(shareRoutes, { svc })
+  await app.register(shareRoutes)
   await app.register(
     async v1 => {
       await v1.register(catalogRoutes, { svc })

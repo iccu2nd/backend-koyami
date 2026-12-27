@@ -1,15 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { sharePage } from '../src/routes/share.js'
+import { shareUrl } from '../src/routes/share.js'
 
-test('halaman bagikan memuat tautan app', () => {
-  const html = sharePage('lumos:abc', 'Judul', 'https://x.test/a.jpg')
-  assert.match(html, /koyami:\/\/series\/lumos%3Aabc/)
-  assert.match(html, /og:image/)
-})
-
-test('judul dan cover di-escape', () => {
-  const html = sharePage('lumos:a', '<script>x</script>', 'javascript:alert(1)')
-  assert.ok(!html.includes('<script>'))
-  assert.ok(!html.includes('javascript:'))
+test('tautan lama diteruskan ke website', () => {
+  assert.equal(shareUrl('lumos:abc'), 'https://koyami.web.id/s/lumos%3Aabc')
+  assert.equal(shareUrl('a/../?x'), 'https://koyami.web.id/s/a%2F..%2F%3Fx')
 })
