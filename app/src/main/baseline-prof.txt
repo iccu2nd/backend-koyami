@@ -1,0 +1,3 @@
+# Baseline profile: kode aplikasi dikompilasi AOT saat dipasang -> start & scroll pertama langsung lancar
+HSPLid/koyami/app/**->**(**)**
+Lid/koyami/app/**;

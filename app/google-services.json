@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "888425481880",
+    "project_id": "koyamii",
+    "storage_bucket": "koyamii.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:888425481880:android:12964e82939ce5b84432ed",
+        "android_client_info": {
+          "package_name": "id.koyami.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "888425481880-hsqasg3q8crno10qtk8b534ukdetapci.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDHomujbXNot9pPArmMGP8X4Lsj2havlH0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "888425481880-hsqasg3q8crno10qtk8b534ukdetapci.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
