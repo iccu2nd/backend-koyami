@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg'
 import { AppError, NotFoundError, ValidationError } from '../core/errors.js'
 import { MAX_COINS } from '../core/coins.js'
+import { adjustDiamonds } from './diamonds.js'
 
 export interface Mission {
   id: string
@@ -114,6 +115,10 @@ export class CoinService {
   }
 
   constructor(private readonly pool: Pool) {}
+
+  adjustDiamonds(userId: number, p: { balance?: number; delta?: number }, note?: string | null): Promise<number> {
+    return adjustDiamonds(this.pool, userId, p, note)
+  }
 
   async balance(userId: number): Promise<number> {
     const { rows } = await this.pool.query('SELECT coins FROM users WHERE id = $1', [userId])

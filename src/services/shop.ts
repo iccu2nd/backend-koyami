@@ -2,6 +2,7 @@ import type { Pool } from 'pg'
 import { AppError, ConflictError, NotFoundError, ValidationError } from '../core/errors.js'
 import { CARDS, discountable, FRAMES, isPremiumSql, premiumPrice, THEMES } from '../core/premium.js'
 import { inTx, postCoins } from './coins.js'
+import { postDiamonds } from './diamonds.js'
 import { freeLeftSql, MAX_SHIELDS } from './shield.js'
 
 export const ITEM_KINDS = ['premium', 'frame', 'theme', 'card', 'shield', 'ticket'] as const
@@ -16,6 +17,7 @@ export interface ShopItem {
   description: string
   price: number
   listPrice?: number
+  currency: 'coins' | 'diamonds'
   payload: Record<string, unknown>
   owned: boolean
 }
@@ -31,6 +33,7 @@ export interface Purchase {
   name: string
   kind: string
   price: number
+  currency: string
   at: number
 }
 
@@ -70,7 +73,7 @@ export function checkPayload(kind: string, payload: unknown): Record<string, unk
   throw new ValidationError(`kind harus salah satu dari ${ITEM_KINDS.join(', ')}`)
 }
 
-const withDiscount = (it: ShopItem, prem: boolean): ShopItem => (prem && discountable(it.kind) ? { ...it, price: premiumPrice(it.price), listPrice: it.price } : it)
+const withDiscount = (it: ShopItem, prem: boolean): ShopItem => (prem && it.currency === 'coins' && discountable(it.kind) ? { ...it, price: premiumPrice(it.price), listPrice: it.price } : it)
 
 const toItem = (r: Record<string, unknown>, owned: string[]): ShopItem => {
   const payload = (r.payload ?? {}) as Record<string, unknown>
@@ -82,6 +85,7 @@ const toItem = (r: Record<string, unknown>, owned: string[]): ShopItem => {
     description: String(r.description ?? ''),
     price: Number(r.price),
     payload,
+    currency: r.currency === 'diamonds' ? 'diamonds' : 'coins',
     owned: key !== null && owned.includes(key)
   }
 }
@@ -89,13 +93,13 @@ const toItem = (r: Record<string, unknown>, owned: string[]): ShopItem => {
 export class ShopService {
   constructor(private readonly pool: Pool) {}
 
-  async list(userId: number | null): Promise<{ coins: number | null; shields: number; freeShields: number; tickets: number; items: ShopItem[] }> {
+  async list(userId: number | null): Promise<{ coins: number | null; diamonds: number; shields: number; freeShields: number; tickets: number; items: ShopItem[] }> {
     const [items, me] = await Promise.all([
-      this.pool.query('SELECT id, kind, name, description, price, payload FROM shop_items WHERE active ORDER BY sort, id'),
-      userId ? this.pool.query(`SELECT coins, owned_styles, streak_shields, ${freeLeftSql} AS free_shields, dl_tickets, ${isPremiumSql()} AS prem FROM users WHERE id = $1`, [userId]) : Promise.resolve({ rows: [] as Record<string, unknown>[] })
+      this.pool.query('SELECT id, kind, name, description, price, payload, currency FROM shop_items WHERE active ORDER BY sort, id'),
+      userId ? this.pool.query(`SELECT coins, diamonds, owned_styles, streak_shields, ${freeLeftSql} AS free_shields, dl_tickets, ${isPremiumSql()} AS prem FROM users WHERE id = $1`, [userId]) : Promise.resolve({ rows: [] as Record<string, unknown>[] })
     ])
     const owned = (me.rows[0]?.owned_styles as string[] | undefined) ?? []
-    return { coins: me.rows[0] ? Number(me.rows[0].coins) : null, shields: Number(me.rows[0]?.streak_shields ?? 0), freeShields: Number(me.rows[0]?.free_shields ?? 0), tickets: Number(me.rows[0]?.dl_tickets ?? 0), items: items.rows.map(r => withDiscount(toItem(r, owned), me.rows[0]?.prem === true)) }
+    return { coins: me.rows[0] ? Number(me.rows[0].coins) : null, diamonds: Number(me.rows[0]?.diamonds ?? 0), shields: Number(me.rows[0]?.streak_shields ?? 0), freeShields: Number(me.rows[0]?.free_shields ?? 0), tickets: Number(me.rows[0]?.dl_tickets ?? 0), items: items.rows.map(r => withDiscount(toItem(r, owned), me.rows[0]?.prem === true)) }
   }
 
   async buy(userId: number, itemId: unknown, requestId?: unknown): Promise<BuyResult> {
@@ -104,16 +108,17 @@ export class ShopService {
     const reqId = typeof requestId === 'string' ? requestId : null
 
     return inTx(this.pool, async c => {
-      const u = await c.query(`SELECT coins, premium, owned_styles, streak_shields, ${isPremiumSql()} AS prem FROM users WHERE id = $1 FOR UPDATE`, [userId])
+      const u = await c.query(`SELECT coins, premium, owned_styles, streak_shields, diamonds, ${isPremiumSql()} AS prem FROM users WHERE id = $1 FOR UPDATE`, [userId])
       if (!u.rows[0]) throw new NotFoundError('Akun tidak ditemukan')
       const owned = (u.rows[0].owned_styles as string[] | null) ?? []
-      const it = await c.query('SELECT id, kind, name, description, price, payload FROM shop_items WHERE id = $1 AND active', [itemId])
+      const it = await c.query('SELECT id, kind, name, description, price, payload, currency FROM shop_items WHERE id = $1 AND active', [itemId])
       if (!it.rows[0]) throw new NotFoundError('Item tidak tersedia')
       const row = it.rows[0] as Record<string, unknown>
       const item = withDiscount(toItem(row, owned), u.rows[0].prem === true)
 
+      const gem = item.currency === 'diamonds'
       if (reqId) {
-        const dup = await c.query(`SELECT balance FROM coin_transactions WHERE user_id = $1 AND kind = 'purchase' AND ref = $2`, [userId, reqId])
+        const dup = await c.query(`SELECT balance FROM ${gem ? 'diamond_transactions' : 'coin_transactions'} WHERE user_id = $1 AND kind = 'purchase' AND ref = $2`, [userId, reqId])
         if (dup.rows[0]) return { duplicate: true, balance: Number(u.rows[0].coins), item }
       }
       if (item.owned) throw new ConflictError('Kamu sudah memiliki item ini')
@@ -127,7 +132,7 @@ export class ShopService {
         throw new AppError(500, 'ITEM_INVALID', 'Item ini sedang bermasalah, coba lagi nanti')
       }
 
-      const posted = await postCoins(c, userId, -item.price, 'purchase', reqId, `Beli ${item.name}`)
+      const posted = await (gem ? postDiamonds : postCoins)(c, userId, -item.price, 'purchase', reqId, `Beli ${item.name}`)
       if (!posted) return { duplicate: true, balance: Number(u.rows[0].coins), item }
 
       if (item.kind === 'premium') {
@@ -139,33 +144,33 @@ export class ShopService {
       } else {
         await c.query('UPDATE users SET owned_styles = array_append(owned_styles, $2::text) WHERE id = $1', [userId, ownedKey(item.kind, payload)])
       }
-      await c.query('INSERT INTO shop_purchases (user_id, item_id, item_name, kind, price) VALUES ($1, $2, $3, $4, $5)', [userId, item.id, item.name, item.kind, item.price])
-      return { duplicate: false, balance: posted.balance, item: { ...item, owned: ownedKey(item.kind, payload) !== null } }
+      await c.query('INSERT INTO shop_purchases (user_id, item_id, item_name, kind, price, currency) VALUES ($1, $2, $3, $4, $5, $6)', [userId, item.id, item.name, item.kind, item.price, item.currency])
+      return { duplicate: false, balance: gem ? Number(u.rows[0].coins) : posted.balance, item: { ...item, owned: ownedKey(item.kind, payload) !== null } }
     })
   }
 
   async purchases(userId: number, limit = 30): Promise<Purchase[]> {
-    const { rows } = await this.pool.query('SELECT id, item_id, item_name, kind, price, created_at FROM shop_purchases WHERE user_id = $1 ORDER BY id DESC LIMIT $2', [userId, Math.max(1, Math.min(100, Math.floor(limit)))])
-    return rows.map((r: Record<string, unknown>) => ({ id: Number(r.id), itemId: String(r.item_id), name: String(r.item_name), kind: String(r.kind), price: Number(r.price), at: new Date(r.created_at as string).getTime() }))
+    const { rows } = await this.pool.query('SELECT id, item_id, item_name, kind, price, currency, created_at FROM shop_purchases WHERE user_id = $1 ORDER BY id DESC LIMIT $2', [userId, Math.max(1, Math.min(100, Math.floor(limit)))])
+    return rows.map((r: Record<string, unknown>) => ({ id: Number(r.id), itemId: String(r.item_id), name: String(r.item_name), kind: String(r.kind), price: Number(r.price), currency: r.currency === 'diamonds' ? 'diamonds' : 'coins', at: new Date(r.created_at as string).getTime() }))
   }
 
   async adminList(): Promise<AdminShopItem[]> {
-    const { rows } = await this.pool.query('SELECT id, kind, name, description, price, payload, active, sort FROM shop_items ORDER BY sort, id')
+    const { rows } = await this.pool.query('SELECT id, kind, name, description, price, payload, currency, active, sort FROM shop_items ORDER BY sort, id')
     return rows.map((r: Record<string, unknown>) => ({ ...toItem(r, []), active: r.active === true, sort: Number(r.sort) }))
   }
 
-  async adminUpsert(id: string, b: { kind: string; name: string; description?: string; price: number; payload: unknown; active?: boolean; sort?: number }): Promise<AdminShopItem> {
+  async adminUpsert(id: string, b: { kind: string; name: string; description?: string; price: number; payload: unknown; active?: boolean; sort?: number; currency?: string }): Promise<AdminShopItem> {
     if (!ITEM_ID_RE.test(id)) throw new ValidationError('id item: 2–40 karakter, huruf kecil/angka/_')
     const name = String(b.name ?? '').trim()
     if (!name || name.length > 60) throw new ValidationError('Nama item 1–60 karakter')
     if (!Number.isInteger(b.price) || b.price < 1 || b.price > 1_000_000_000) throw new ValidationError('Harga harus bilangan bulat ≥ 1')
     const payload = checkPayload(b.kind, b.payload)
     const { rows } = await this.pool.query(
-      `INSERT INTO shop_items (id, kind, name, description, price, payload, active, sort) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)
+      `INSERT INTO shop_items (id, kind, name, description, price, payload, active, sort, currency) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, COALESCE($9, 'coins'))
        ON CONFLICT (id) DO UPDATE SET kind = EXCLUDED.kind, name = EXCLUDED.name, description = EXCLUDED.description, price = EXCLUDED.price,
-         payload = EXCLUDED.payload, active = EXCLUDED.active, sort = EXCLUDED.sort
-       RETURNING id, kind, name, description, price, payload, active, sort`,
-      [id, b.kind, name, (b.description ?? '').trim().slice(0, 200), b.price, JSON.stringify(payload), b.active !== false, b.sort ?? 0]
+         payload = EXCLUDED.payload, active = EXCLUDED.active, sort = EXCLUDED.sort, currency = COALESCE($9, shop_items.currency)
+       RETURNING id, kind, name, description, price, payload, currency, active, sort`,
+      [id, b.kind, name, (b.description ?? '').trim().slice(0, 200), b.price, JSON.stringify(payload), b.active !== false, b.sort ?? 0, b.currency ?? null]
     )
     return { ...toItem(rows[0], []), active: rows[0].active === true, sort: Number(rows[0].sort) }
   }

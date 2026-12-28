@@ -95,9 +95,31 @@ export const adminShopRoutes: FastifyPluginAsync<{ auth: AuthService; coins: Coi
     async req => ({ data: { balance: await coins.adminAdjust(req.params.id, req.body, req.body.note) } })
   )
 
+  app.patch<{ Params: { id: number }; Body: { balance?: number; delta?: number; note?: string } }>(
+    '/admin/users/:id/diamonds',
+    {
+      onRequest: guard,
+      config: strict,
+      schema: {
+        hide: true,
+        params: idParams,
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            balance: { type: 'integer', minimum: 0, maximum: 1_000_000_000_000 },
+            delta: { type: 'integer', minimum: -1_000_000_000_000, maximum: 1_000_000_000_000 },
+            note: { type: 'string', maxLength: 200 }
+          }
+        }
+      }
+    },
+    async req => ({ data: { balance: await coins.adjustDiamonds(req.params.id, req.body, req.body.note) } })
+  )
+
   app.get('/admin/shop/items', { onRequest: guard, config: strict, schema: { hide: true } }, async () => ({ data: await shop.adminList() }))
 
-  app.put<{ Params: { id: string }; Body: { kind: string; name: string; description?: string; price: number; payload: Record<string, unknown>; active?: boolean; sort?: number } }>(
+  app.put<{ Params: { id: string }; Body: { kind: string; name: string; description?: string; price: number; payload: Record<string, unknown>; active?: boolean; sort?: number; currency?: string } }>(
     '/admin/shop/items/:id',
     {
       onRequest: guard,
@@ -116,7 +138,8 @@ export const adminShopRoutes: FastifyPluginAsync<{ auth: AuthService; coins: Coi
             price: { type: 'integer', minimum: 1, maximum: 1_000_000_000 },
             payload: { type: 'object' },
             active: { type: 'boolean' },
-            sort: { type: 'integer', minimum: -1000, maximum: 100000 }
+            sort: { type: 'integer', minimum: -1000, maximum: 100000 },
+            currency: { type: 'string', enum: ['coins', 'diamonds'] }
           }
         }
       }
