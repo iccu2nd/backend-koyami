@@ -203,7 +203,7 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
     async v1 => {
       await v1.register(catalogRoutes, { svc })
       await v1.register(seriesRoutes, { svc, auth })
-      await v1.register(authRoutes, { auth, storage, xp })
+      await v1.register(authRoutes, { auth, storage, xp, hub })
       await v1.register(commentRoutes, { auth, comments })
       await v1.register(stickerRoutes, { stickers })
       await v1.register(chatRoutes, { auth, chat, giveaways })

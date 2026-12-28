@@ -4,13 +4,14 @@ import { MAX_AVATAR_BYTES, isJpeg } from '../core/util.js'
 import { NotFoundError, ValidationError } from '../core/errors.js'
 import type { AuthService } from '../services/auth.js'
 import type { XpService } from '../services/xp.js'
+import type { Hub } from '../services/hub.js'
 import { assertBlobAllowed, type StorageGuard } from '../services/storage/policy.js'
 
 const noStore = { 'cache-control': 'no-store' }
 const str = (max: number) => ({ type: 'string', maxLength: max }) as const
 const limit = (max: number) => ({ rateLimit: { max, timeWindow: '1 minute' } })
 
-export const authRoutes: FastifyPluginAsync<{ auth: AuthService; storage?: StorageGuard; xp?: XpService }> = async (app, { auth, storage, xp }) => {
+export const authRoutes: FastifyPluginAsync<{ auth: AuthService; storage?: StorageGuard; xp?: XpService; hub?: Hub }> = async (app, { auth, storage, xp, hub }) => {
   const reply200 = (reply: { headers: (h: Record<string, string>) => unknown }) => reply.headers(noStore)
 
   app.get('/auth/config', { schema: { tags: ['auth'], summary: 'Metode login yang aktif (untuk tampilan app)' } }, async (_req, reply) => {
@@ -68,9 +69,11 @@ export const authRoutes: FastifyPluginAsync<{ auth: AuthService; storage?: Stora
       // isi profil bergantung pada pelihat: tidak boleh di-cache bersama
       reply.headers({ 'cache-control': 'private, no-cache' })
       const viewer = req.headers.authorization ? await auth.me(req.headers.authorization).then(u => u.id).catch(() => undefined) : undefined
-      const profile = await auth.publicProfile((req.params as { id: number }).id, viewer)
+      const { showOnline, ...profile } = await auth.publicProfile((req.params as { id: number }).id, viewer)
+      // hanya untuk pengguna yang login, dan menghormati pengaturan "sembunyikan terakhir dilihat"
+      const online = !!viewer && !!showOnline && (hub?.isOnline(profile.id) ?? false)
       const topRank = await xp?.topThree().then(m => m.get(profile.id)).catch(() => undefined)
-      return { data: topRank ? { ...profile, topRank } : profile }
+      return { data: { ...profile, online, ...(topRank ? { topRank } : {}) } }
     }
   )
 

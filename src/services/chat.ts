@@ -73,6 +73,11 @@ export function extractMentions(text: string): string[] {
   return [...out]
 }
 
+/** Tag di chat disimpan sebagai `@[Nama|id]` (tidak ada username lagi). */
+const TAG_RE = /@\[([^\]|\n]{1,40})\|(\d{1,10})\]/g
+export const plainTags = (text: string): string => text.replace(TAG_RE, '@$1')
+export const taggedIds = (text: string): number[] => [...new Set([...text.matchAll(TAG_RE)].map(m => Number(m[2])))].filter(n => n > 0 && n <= 2147483647).slice(0, MAX_MENTIONS)
+
 export class ChatService {
   constructor(
     private readonly pool: Pool,
@@ -163,7 +168,7 @@ export class ChatService {
       const q = await this.pool.query(`${SELECT} WHERE m.id = $1`, [replyToId])
       if (!q.rows[0]) throw new NotFoundError('Pesan yang dibalas sudah tidak ada')
       const it = this.item(q.rows[0])
-      reply = { id: it.id, userName: it.user.displayName || it.user.username, body: (it.body || (it.sticker ? 'Stiker' : q.rows[0].giveaway_id != null ? 'Bagi-bagi Coins' : '')).replace(/\s+/g, ' ').slice(0, QUOTE_LEN), userId: it.user.id }
+      reply = { id: it.id, userName: it.user.displayName || it.user.username, body: (plainTags(it.body) || (it.sticker ? 'Stiker' : q.rows[0].giveaway_id != null ? 'Bagi-bagi Coins' : '')).replace(/\s+/g, ' ').slice(0, QUOTE_LEN), userId: it.user.id }
     }
     const { rows } = await this.pool.query(
       'INSERT INTO chat_messages (user_id, body, reply_to, reply_user, reply_body, reply_user_id, sticker_url) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id',
@@ -176,19 +181,21 @@ export class ChatService {
     const item = (await withTopRank(this.xp, [this.item(full.rows[0])]))[0]
     this.notify()
     if (reply && reply.userId > 0 && reply.userId !== userId) {
-      void this.push?.chatReply(reply.userId, item.user.displayName || item.user.username, item.body || 'Stiker', item.id).catch(() => {})
+      void this.push?.chatReply(reply.userId, item.user.displayName || item.user.username, plainTags(item.body) || 'Stiker', item.id).catch(() => {})
     }
+    const tagged = taggedIds(text)
+    if (tagged.length) void this.notifyMentions(userId, tagged, reply?.userId ?? 0, item).catch(() => {})
     return item
   }
 
   /** Kirim notifikasi ke akun yang disebut. Diri sendiri dan yang sudah diberi tahu lewat balasan dilewati. */
-  private async notifyMentions(fromId: number, names: string[], replyUserId: number, item: ChatItem): Promise<void> {
-    const { rows } = await this.pool.query('SELECT id FROM users WHERE lower(username) = ANY($1::text[]) AND id <> $2 LIMIT $3', [names, fromId, MAX_MENTIONS])
+  private async notifyMentions(fromId: number, ids: number[], replyUserId: number, item: ChatItem): Promise<void> {
+    const { rows } = await this.pool.query('SELECT id FROM users WHERE id = ANY($1::int[]) AND id <> $2 LIMIT $3', [ids, fromId, MAX_MENTIONS])
     const from = item.user.displayName || item.user.username
     for (const r of rows) {
       const uid = Number(r.id)
       if (uid === replyUserId) continue
-      await this.push?.chatMention?.(uid, from, item.body || 'Stiker', item.id).catch(() => {})
+      await this.push?.chatMention?.(uid, from, plainTags(item.body) || 'Stiker', item.id).catch(() => {})
     }
   }
 

@@ -59,7 +59,6 @@ export const BACKUP_TABLES: TableSpec[] = [
   { name: 'premium_orders', key: [{ col: 'id', type: 'text' }], page: 500, optional: true },
   { name: 'shop_items', key: [{ col: 'id', type: 'text' }], page: 500, optional: true },
   { name: 'coin_transactions', key: [{ col: 'id', type: 'bigint' }], page: 2000, serial: 'id', optional: true },
-  { name: 'diamond_transactions', key: [{ col: 'id', type: 'bigint' }], page: 2000, serial: 'id', optional: true },
   { name: 'shop_purchases', key: [{ col: 'id', type: 'bigint' }], page: 1000, serial: 'id', optional: true },
   { name: 'chapter_images', key: [{ col: 'provider', type: 'text' }, { col: 'ref', type: 'text' }], page: 200 }
 ]

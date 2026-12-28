@@ -38,6 +38,8 @@ export interface AuthUser {
   muteReason: string
 }
 interface PublicProfile {
+  /** internal: boleh tidaknya status online ditampilkan; dibuang di route */
+  showOnline?: boolean
   id: number
   username: string
   displayName: string
@@ -319,7 +321,7 @@ export class AuthService {
 
   async publicProfile(userId: number, viewerId?: number): Promise<PublicProfile> {
     const { rows } = await this.pool.query(
-      `SELECT u.id, u.username, u.email, u.display_name AS "displayName", u.bio, u.gender, u.xp, u.verified, ${isPremiumSql('u')} AS premium, u.theme, u.frame, u.card, u.member_no AS "memberNo", u.owned_styles AS "ownedStyles", u.verified_hidden, u.reading_hidden, u.favorites_hidden, u.profile_visibility, u.created_at AS "createdAt",
+      `SELECT u.id, u.username, u.email, u.display_name AS "displayName", u.bio, u.gender, u.xp, u.verified, ${isPremiumSql('u')} AS premium, u.theme, u.frame, u.card, u.member_no AS "memberNo", u.owned_styles AS "ownedStyles", u.verified_hidden, u.last_seen_hidden, u.reading_hidden, u.favorites_hidden, u.profile_visibility, u.created_at AS "createdAt",
               CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS "avatarV",
               (SELECT count(*)::int FROM comments c WHERE c.user_id = u.id) AS "commentCount",
               COALESCE((SELECT array_agg(to_char(d.day, 'YYYY-MM-DD') ORDER BY d.day DESC) FROM (SELECT day FROM read_days WHERE user_id = u.id ORDER BY day DESC LIMIT 1000) d), '{}') AS "readDays"
@@ -334,6 +336,7 @@ export class AuthService {
     const locked = !(await this.canView(userId, viewerId))
     const profile: PublicProfile = {
       locked,
+      showOnline: !locked && r.last_seen_hidden !== true,
       visibility: r.profile_visibility ?? 'public',
       id: Number(r.id),
       username: r.username,
