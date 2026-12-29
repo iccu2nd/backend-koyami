@@ -133,3 +133,19 @@ Tiap season berganti (60 hari ≈ 2 bulan, 00.00 WIB), tiga teratas papan XP sea
 Env: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_IDS` (id angka, pisah koma). Bot memakai long polling, hanya membalas id di daftar admin. Kirim `/help` untuk daftar perintah. Backup otomatis ke Telegram tiap `TELEGRAM_BACKUP_HOURS` jam (default 12, 0 = mati); backup lama di chat dihapus otomatis.
 
 > **Catatan nama:** "Premium" kini bernama **Koyami Plus** di semua teks yang tampil ke pengguna (migrasi `077` mengganti nama item Shop). Nama teknis (`premium`, `premium_until`, `PREMIUM_REQUIRED`, endpoint) sengaja tidak diubah supaya app lama tetap kompatibel.
+
+## Katalog 18+ (Premium)
+
+Aktifkan dengan env `KANZENIN_ENABLED=1` (default mati). `KANZENIN_BLOCK_SLUGS=slug-a,slug-b` untuk memblokir judul tertentu.
+
+| Method | Path | Keterangan |
+|---|---|---|
+| GET | `/v1/premium/adult` | `{ premium, show, confirmed }` |
+| PUT | `/v1/premium/adult` | `{ "show": true, "confirmAdult": true }` |
+| GET | `/v1/adult/series?page=1&q=` | Daftar |
+| GET | `/v1/adult/series/:slug` | Detail + chapter |
+| GET | `/v1/adult/series/:slug/chapters/:chapter` | Gambar |
+
+Semua butuh Bearer token. `/v1/adult/*` membalas 404 bila bukan premium, toggle mati, atau usia belum dikonfirmasi.
+Seri `kanzenin:` tidak masuk katalog umum, riwayat baca, favorit, pustaka, atau notifikasi.
+Hanya format manhwa tanpa istilah yang mengarah ke anak/sekolah yang ditampilkan (`src/adult/filter.ts`).
