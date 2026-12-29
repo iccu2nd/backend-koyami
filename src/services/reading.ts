@@ -24,6 +24,7 @@ export class ReadingService {
   async report(userId: number, b: { seriesId?: unknown; chapterId?: unknown; chapterNumber?: unknown; chaptersRead?: unknown; title?: unknown }): Promise<void> {
     const series = String(b.seriesId ?? '')
     const chapter = String(b.chapterId ?? '')
+    if (series.startsWith('kanzenin:')) return // konten 18+ tidak pernah dicatat
     const s = parseId(series)
     const c = parseId(chapter)
     if (s.provider !== c.provider) throw new ValidationError('Chapter tidak cocok dengan seri')
@@ -67,7 +68,7 @@ export class ReadingService {
               split_part(r.series_id, ':', 1) AS provider, r.chapter_id, r.chapter_number, r.chapters_read, r.read_at
          FROM reading_progress r
          LEFT JOIN series s ON s.provider = split_part(r.series_id, ':', 1) AND s.ref = substr(r.series_id, position(':' in r.series_id) + 1)
-        WHERE r.user_id = $1 AND ($4::boolean OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = r.user_id AND u.reading_hidden)) AND ($2::double precision IS NULL OR r.read_at < to_timestamp($2::double precision / 1000.0))
+        WHERE r.user_id = $1 AND r.series_id NOT LIKE 'kanzenin:%' AND ($4::boolean OR NOT EXISTS (SELECT 1 FROM users u WHERE u.id = r.user_id AND u.reading_hidden)) AND ($2::double precision IS NULL OR r.read_at < to_timestamp($2::double precision / 1000.0))
         ORDER BY r.read_at DESC LIMIT $3`,
       [userId, before ?? null, n + 1, own]
     )
