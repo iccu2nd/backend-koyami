@@ -19,6 +19,7 @@ export interface AuthUser {
   levelNeed: number
   avatarV: number
   verified: boolean
+  tuanMuda: boolean
   isOwner: boolean
   premium: boolean
   premiumUntil: number
@@ -50,6 +51,7 @@ interface PublicProfile {
   joinedAt: number
   commentCount: number
   verified: boolean
+  tuanMuda: boolean
   isOwner: boolean
   premium: boolean
   theme: string
@@ -71,9 +73,9 @@ interface AuthResult {
 type Log = { warn: (o: object, m?: string) => void; error: (o: object, m?: string) => void }
 
 const USERNAME_COOLDOWN_DAYS = 7
-const COLS = `id, profile_visibility AS "profileVisibility", username, email, display_name AS "displayName", bio, gender, xp, coins, owned_styles AS "ownedStyles", verified, ${isPremiumSql()} AS premium, CASE WHEN premium_until IS NOT NULL AND premium_until > now() THEN (EXTRACT(EPOCH FROM premium_until) * 1000)::bigint ELSE 0 END AS "premiumUntil", theme, frame, card, member_no AS "memberNo", verified_hidden AS "verifiedHidden", reading_hidden AS "readingHidden", favorites_hidden AS "favoritesHidden", last_seen_hidden AS "lastSeenHidden", CASE WHEN avatar IS NULL THEN 0 ELSE avatar_v END AS "avatarV", COALESCE(GREATEST(0, CEIL(EXTRACT(EPOCH FROM (username_changed_at + interval '${USERNAME_COOLDOWN_DAYS} days' - now()))))::int, 0) AS "usernameCooldownSec", banned_at AS "bannedAt", ban_reason AS "banReason", muted_until AS "mutedUntil", mute_reason AS "muteReason", token_version AS "tokenVersion"`
+const COLS = `id, profile_visibility AS "profileVisibility", username, email, display_name AS "displayName", bio, gender, xp, coins, owned_styles AS "ownedStyles", verified, tuan_muda AS "tuanMuda", ${isPremiumSql()} AS premium, CASE WHEN premium_until IS NOT NULL AND premium_until > now() THEN (EXTRACT(EPOCH FROM premium_until) * 1000)::bigint ELSE 0 END AS "premiumUntil", theme, frame, card, member_no AS "memberNo", verified_hidden AS "verifiedHidden", reading_hidden AS "readingHidden", favorites_hidden AS "favoritesHidden", last_seen_hidden AS "lastSeenHidden", CASE WHEN avatar IS NULL THEN 0 ELSE avatar_v END AS "avatarV", COALESCE(GREATEST(0, CEIL(EXTRACT(EPOCH FROM (username_changed_at + interval '${USERNAME_COOLDOWN_DAYS} days' - now()))))::int, 0) AS "usernameCooldownSec", banned_at AS "bannedAt", ban_reason AS "banReason", muted_until AS "mutedUntil", mute_reason AS "muteReason", token_version AS "tokenVersion"`
 
-type Row = { id: number; username: string; displayName?: string | null; bio?: string | null; gender?: string | null; xp?: number; coins?: number | string | null; ownedStyles?: string[] | null; verified?: boolean; premium?: boolean; premiumUntil?: number | string | null; theme?: string | null; frame?: string | null; card?: string | null; memberNo?: number | null; verifiedHidden?: boolean; readingHidden?: boolean; favoritesHidden?: boolean; profileVisibility?: string; lastSeenHidden?: boolean; avatarV?: number; usernameCooldownSec?: number | string | null; email?: string | null; bannedAt?: Date | string | null; banReason?: string | null; mutedUntil?: Date | string | null; muteReason?: string | null; tokenVersion?: number | null }
+type Row = { id: number; username: string; displayName?: string | null; bio?: string | null; gender?: string | null; xp?: number; coins?: number | string | null; ownedStyles?: string[] | null; verified?: boolean; tuanMuda?: boolean; premium?: boolean; premiumUntil?: number | string | null; theme?: string | null; frame?: string | null; card?: string | null; memberNo?: number | null; verifiedHidden?: boolean; readingHidden?: boolean; favoritesHidden?: boolean; profileVisibility?: string; lastSeenHidden?: boolean; avatarV?: number; usernameCooldownSec?: number | string | null; email?: string | null; bannedAt?: Date | string | null; banReason?: string | null; mutedUntil?: Date | string | null; muteReason?: string | null; tokenVersion?: number | null }
 const mutedUntilMs = (v: Date | string | null | undefined, now = Date.now()): number => {
   const t = v ? new Date(v).getTime() : 0
   return t > now ? t : 0
@@ -104,6 +106,7 @@ const toUser = (r: Row, ownerEmails: string[] = []): AuthUser => {
   bio: r.bio ?? '',
   avatarV: Number(r.avatarV ?? 0),
   verified: r.verified === true || isOwner,
+  tuanMuda: r.tuanMuda === true,
   isOwner,
   premium: r.premium === true,
   premiumUntil: Number(r.premiumUntil ?? 0),
@@ -321,7 +324,7 @@ export class AuthService {
 
   async publicProfile(userId: number, viewerId?: number): Promise<PublicProfile> {
     const { rows } = await this.pool.query(
-      `SELECT u.id, u.username, u.email, u.display_name AS "displayName", u.bio, u.gender, u.xp, u.verified, ${isPremiumSql('u')} AS premium, u.theme, u.frame, u.card, u.member_no AS "memberNo", u.owned_styles AS "ownedStyles", u.verified_hidden, u.last_seen_hidden, u.reading_hidden, u.favorites_hidden, u.profile_visibility, u.created_at AS "createdAt",
+      `SELECT u.id, u.username, u.email, u.display_name AS "displayName", u.bio, u.gender, u.xp, u.verified, u.tuan_muda, ${isPremiumSql('u')} AS premium, u.theme, u.frame, u.card, u.member_no AS "memberNo", u.owned_styles AS "ownedStyles", u.verified_hidden, u.last_seen_hidden, u.reading_hidden, u.favorites_hidden, u.profile_visibility, u.created_at AS "createdAt",
               CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS "avatarV",
               (SELECT count(*)::int FROM comments c WHERE c.user_id = u.id) AS "commentCount",
               COALESCE((SELECT array_agg(to_char(d.day, 'YYYY-MM-DD') ORDER BY d.day DESC) FROM (SELECT day FROM read_days WHERE user_id = u.id ORDER BY day DESC LIMIT 1000) d), '{}') AS "readDays"
@@ -348,6 +351,7 @@ export class AuthService {
       joinedAt: new Date(r.createdAt).getTime(),
       commentCount: Number(r.commentCount ?? 0),
       verified: (r.verified === true || isOwner) && r.verified_hidden !== true,
+      tuanMuda: r.tuan_muda === true,
       isOwner,
       premium: r.premium === true,
       memberNo: Number(r.memberNo ?? 0),
