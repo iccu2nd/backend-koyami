@@ -10,8 +10,6 @@ import { applySecurityHeaders } from './core/security.js'
 import { createPool, migrate } from './db/pool.js'
 import { PgStore } from './db/store.js'
 import { createProviders } from './providers/index.js'
-import { AdultService } from './adult/service.js'
-import { adultRoutes } from './routes/adult.js'
 import { adminRoutes } from './routes/admin.js'
 import { announcementRoutes, popupRoutes, giveawayRoutes, eventRoutes, championRoutes } from './routes/campaigns.js'
 import { authRoutes } from './routes/auth.js'
@@ -221,10 +219,6 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
       await v1.register(championRoutes, { champions, cronSecret: cfg.storage.cronSecret })
       await v1.register(premiumRoutes, { auth, premium })
       await v1.register(readingRoutes, { auth, reading })
-      if (process.env.KANZENIN_ENABLED === '1') {
-        const blocked = (process.env.KANZENIN_BLOCK_SLUGS ?? '').split(',').map(x => x.trim()).filter(Boolean)
-        await v1.register(adultRoutes, { auth, adult: new AdultService(pool, undefined, blocked) })
-      }
       await v1.register(libraryRoutes, { auth, library: new LibraryService(pool) })
       await v1.register(announcementRoutes, { repo: announcements })
       await v1.register(popupRoutes, { repo: popups })
