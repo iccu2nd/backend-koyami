@@ -6,12 +6,18 @@ export interface StylePatch {
   theme?: string | null
   frame?: string | null
   card?: string | null
+  hidePill?: boolean | null
 }
 
 export class PremiumService {
   constructor(private readonly pool: Pool) {}
 
   async setStyle(userId: number, active: boolean, patch: StylePatch): Promise<void> {
+    const setPill = typeof patch.hidePill === 'boolean'
+    if (setPill) {
+      if (!active) throw new AppError(403, 'PREMIUM_REQUIRED', 'Fitur ini khusus Koyami Premium')
+      await this.pool.query('UPDATE users SET hide_pill = $2::boolean WHERE id = $1', [userId, patch.hidePill])
+    }
     const setTheme = patch.theme !== undefined
     const theme = patch.theme ? String(patch.theme) : null
     if (theme && !(THEMES as readonly string[]).includes(theme)) throw new ValidationError('Tema tidak valid')
@@ -22,7 +28,7 @@ export class PremiumService {
     const setCard = patch.card !== undefined
     const card = patch.card ? String(patch.card) : null
     if (card && !(CARDS as readonly string[]).includes(card)) throw new ValidationError('Kartu tidak valid')
-    if (!setTheme && !setFrame && !setCard) throw new ValidationError('Tidak ada perubahan')
+    if (!setTheme && !setFrame && !setCard && !setPill) throw new ValidationError('Tidak ada perubahan')
     if (!active && (theme || (frame && !champ))) {
       const { rows } = await this.pool.query('SELECT owned_styles FROM users WHERE id = $1', [userId])
       const owned: string[] = rows[0]?.owned_styles ?? []

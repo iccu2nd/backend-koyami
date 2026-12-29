@@ -17,10 +17,11 @@ export const chatRoutes: FastifyPluginAsync<{ auth: AuthService; chat: ChatServi
       schema: { tags: ['chat'], summary: 'Global Chat: 200 pesan terakhir (lama → baru). Publik — tamu boleh membaca.' },
       config: limit(240)
     },
-    async (_req, reply) => {
+    async (req, reply) => {
       void reply.header('cache-control', 'no-store')
       void giveaways.sweepSoon().catch(() => {})
-      return { data: await chat.list() }
+      const me = req.headers.authorization ? await auth.me(req.headers.authorization).catch(() => null) : null
+      return { data: await chat.listFor(me?.id ?? null) }
     }
   )
 
@@ -66,6 +67,17 @@ export const chatRoutes: FastifyPluginAsync<{ auth: AuthService; chat: ChatServi
       await chat.unpin(user.isOwner)
       void reply.header('cache-control', 'no-store')
       return { data: { ok: true } }
+    }
+  )
+
+  app.put(
+    '/chat/:id/reaction',
+    { schema: { tags: ['chat'], summary: 'Reaksi emoji pada pesan (`emoji` kosong = cabut) — wajib login', params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } } }, body: { type: 'object', required: ['emoji'], properties: { emoji: { type: 'string', maxLength: 16 } } } }, config: limit(60) },
+    async (req, reply) => {
+      const user = await auth.me(req.headers.authorization)
+      assertNotMuted(user)
+      void reply.header('cache-control', 'no-store')
+      return { data: await chat.react(user.id, (req.params as { id: number }).id, (req.body as { emoji: string }).emoji) }
     }
   )
 

@@ -29,18 +29,21 @@ export interface ChatReplyRef {
   userId: number
 }
 
+export interface ChatReaction { emoji: string; count: number; mine: boolean }
+
 export interface ChatItem {
+  reactions?: ChatReaction[]
   id: number
   body: string
   sticker: string | null
   createdAt: number
   replyTo: ChatReplyRef | null
   giveaway: GiveawayInfo | null
-  user: { id: number; username: string; displayName: string; avatarV: number; level: number; verified: boolean; tuanMuda: boolean; isOwner: boolean; premium: boolean; frame: string; topRank?: number }
+  user: { id: number; username: string; displayName: string; avatarV: number; level: number; verified: boolean; isOwner: boolean; premium: boolean; frame: string; topRank?: number }
 }
 
 const SELECT = `SELECT m.id, m.body, m.sticker_url, m.created_at, m.reply_to, m.reply_user, m.reply_body, m.giveaway_id,
-                COALESCE(m.reply_user_id, (SELECT q.user_id FROM chat_messages q WHERE q.id = m.reply_to)) AS reply_uid, u.id AS uid, u.username, u.email, u.display_name, u.xp, u.verified, u.tuan_muda, ${isPremiumSql('u')} AS premium, u.frame, u.owned_styles, u.verified_hidden,
+                COALESCE(m.reply_user_id, (SELECT q.user_id FROM chat_messages q WHERE q.id = m.reply_to)) AS reply_uid, u.id AS uid, u.username, u.email, u.display_name, u.xp, u.verified, ${isPremiumSql('u')} AS premium, u.frame, u.owned_styles, u.verified_hidden,
                 CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS avatar_v
                 FROM chat_messages m JOIN users u ON u.id = m.user_id`
 
@@ -115,7 +118,7 @@ export class ChatService {
       giveaway: r.giveaway_id != null ? (gv.get(Number(r.giveaway_id)) ?? null) : null,
       user: {
         id: Number(r.uid), username: r.username, displayName: r.display_name ?? '', avatarV: Number(r.avatar_v ?? 0),
-        level: levelFor(Number(r.xp ?? 0)).level, verified: (r.verified === true || isOwner) && r.verified_hidden !== true, tuanMuda: r.tuan_muda === true, isOwner, premium: r.premium === true, frame: visibleFrame(r.premium === true, r.frame, r.owned_styles)
+        level: levelFor(Number(r.xp ?? 0)).level, verified: (r.verified === true || isOwner) && r.verified_hidden !== true, isOwner, premium: r.premium === true, frame: visibleFrame(r.premium === true, r.frame, r.owned_styles)
       }
     }
   }
@@ -144,7 +147,45 @@ export class ChatService {
   private async loadList(): Promise<ChatItem[]> {
     const { rows } = await this.pool.query(`${SELECT} ORDER BY m.id DESC LIMIT $1`, [CHAT_KEEP])
     const gv = await this.giveaways(rows)
-    return withTopRank(this.xp, rows.reverse().map(r => this.item(r, gv)))
+    const items = rows.reverse().map(r => this.item(r, gv))
+    const counts = await this.reactionCounts(items.map(i => i.id))
+    for (const it of items) it.reactions = counts.get(it.id) ?? []
+    return withTopRank(this.xp, items)
+  }
+
+  private async reactionCounts(ids: number[]): Promise<Map<number, ChatReaction[]>> {
+    const out = new Map<number, ChatReaction[]>()
+    if (!ids.length) return out
+    const { rows } = await this.pool.query('SELECT message_id, emoji, count(*)::int AS n FROM chat_reactions WHERE message_id = ANY($1::bigint[]) GROUP BY message_id, emoji ORDER BY n DESC, emoji', [ids])
+    for (const r of rows) {
+      if (!r.emoji) continue
+      const id = Number(r.message_id)
+      out.set(id, [...(out.get(id) ?? []), { emoji: String(r.emoji), count: Number(r.n), mine: false }])
+    }
+    return out
+  }
+
+  /** Daftar publik (di-cache) ditambah tanda `mine` untuk pembaca yang login. */
+  async listFor(userId: number | null): Promise<ChatItem[]> {
+    const data = await this.list()
+    if (!userId) return data
+    const { rows } = await this.pool.query('SELECT message_id, emoji FROM chat_reactions WHERE user_id = $1', [userId])
+    if (!rows.length) return data
+    const mine = new Map(rows.map(r => [Number(r.message_id), String(r.emoji)]))
+    return data.map(m => (mine.has(m.id) ? { ...m, reactions: (m.reactions ?? []).map(x => ({ ...x, mine: x.emoji === mine.get(m.id) })) } : m))
+  }
+
+  /** Satu reaksi per orang per pesan; emoji kosong = cabut. */
+  async react(userId: number, id: number, emoji: unknown): Promise<ChatReaction[]> {
+    const e = String(emoji ?? '').trim()
+    if (e && (e.length > 16 || !/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(e) || /[A-Za-z\s<>]/.test(e))) throw new ValidationError('Reaksi harus berupa satu emoji')
+    const found = await this.pool.query('SELECT 1 FROM chat_messages WHERE id = $1', [id])
+    if (!found.rowCount) throw new NotFoundError('Pesan tidak ditemukan')
+    if (e) await this.pool.query('INSERT INTO chat_reactions (message_id, user_id, emoji) VALUES ($1, $2, $3) ON CONFLICT (message_id, user_id) DO UPDATE SET emoji = EXCLUDED.emoji', [id, userId, e])
+    else await this.pool.query('DELETE FROM chat_reactions WHERE message_id = $1 AND user_id = $2', [id, userId])
+    this.notify()
+    const list = (await this.reactionCounts([id])).get(id) ?? []
+    return list.map(x => ({ ...x, mine: x.emoji === e }))
   }
 
   async one(id: number): Promise<ChatItem> {

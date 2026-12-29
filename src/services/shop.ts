@@ -42,7 +42,7 @@ export interface BuyResult {
 
 /** Bingkai bergerak: tidak dijual, gratis selama akun Premium. */
 const PREMIUM_FRAMES = ['leopard', 'kelinci', 'mata', 'tangan', 'tengkorak', 'venom']
-const isPremiumFrame = (it: ShopItem): boolean => it.kind === 'frame' && PREMIUM_FRAMES.includes(String(it.payload.id))
+const isPremiumFrame = (it: ShopItem): boolean => (it.kind === 'frame' && PREMIUM_FRAMES.includes(String(it.payload.id))) || ((it.kind === 'frame' || it.kind === 'theme') && it.payload.premium === true)
 
 export const ownedKey = (kind: string, payload: Record<string, unknown>): string | null => (kind === 'frame' || kind === 'theme' || kind === 'card' ? `${kind}:${String(payload.id ?? '')}` : null)
 
@@ -55,11 +55,11 @@ export function checkPayload(kind: string, payload: unknown): Record<string, unk
   }
   if (kind === 'frame') {
     if (!(FRAMES as readonly unknown[]).includes(p.id)) throw new ValidationError(`frame: payload.id harus salah satu dari ${FRAMES.join(', ')}`)
-    return { id: p.id }
+    return p.premium === true ? { id: p.id, premium: true } : { id: p.id }
   }
   if (kind === 'theme') {
     if (!(THEMES as readonly unknown[]).includes(p.id)) throw new ValidationError(`theme: payload.id harus salah satu dari ${THEMES.join(', ')}`)
-    return { id: p.id }
+    return p.premium === true ? { id: p.id, premium: true } : { id: p.id }
   }
   if (kind === 'card') {
     if (!(CARDS as readonly unknown[]).includes(p.id)) throw new ValidationError(`card: payload.id harus salah satu dari ${CARDS.join(', ')}`)
@@ -124,7 +124,7 @@ export class ShopService {
         if (dup.rows[0]) return { duplicate: true, balance: Number(u.rows[0].coins), item }
       }
       if (item.owned) throw new ConflictError('Kamu sudah memiliki item ini')
-      if (isPremiumFrame(item)) throw new AppError(403, 'PREMIUM_REQUIRED', 'Bingkai ini gratis khusus Koyami Premium')
+      if (isPremiumFrame(item)) throw new AppError(403, 'PREMIUM_REQUIRED', 'Item ini gratis khusus Koyami Premium')
       if (item.kind === 'premium' && u.rows[0].premium === true) throw new ConflictError('Akunmu sudah Koyami Plus permanen')
       if (item.kind === 'shield' && Number(u.rows[0].streak_shields) >= MAX_SHIELDS) throw new ConflictError(`Pelindung Streak sudah penuh (maksimal ${MAX_SHIELDS})`)
       if (item.kind === 'ticket' && u.rows[0].prem === true) throw new ConflictError('Akun Premium sudah bisa unduh tanpa batas')

@@ -817,7 +817,7 @@ export class PgStore implements Store {
     return (rowCount ?? 0) > 0
   }
 
-  private static readonly ADMIN_USER_COLS = `u.id, u.username, u.email, u.display_name AS "displayName", u.bio, u.xp, u.coins, u.verified, u.tuan_muda AS "tuanMuda", u.premium,
+  private static readonly ADMIN_USER_COLS = `u.id, u.username, u.email, u.display_name AS "displayName", u.bio, u.xp, u.coins, u.verified, u.premium,
               u.created_at AS "createdAt", CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS "avatarV",
               u.banned_at AS "bannedAt", u.ban_reason AS "banReason", u.muted_until AS "mutedUntil", u.mute_reason AS "muteReason",
               (SELECT COUNT(*)::int FROM comments c WHERE c.user_id = u.id) AS "commentCount"`
@@ -836,7 +836,6 @@ export class PgStore implements Store {
       coins: Number(r.coins ?? 0),
       verified: r.verified === true || (!!email && ownerEmails.includes(email)),
       premium: r.premium === true,
-      tuanMuda: r.tuanMuda === true,
       avatarV: Number(r.avatarV ?? 0),
       hasAvatar: r.avatarV != null && Number(r.avatarV) > 0 && r.hasAvatar !== false,
       commentCount: Number(r.commentCount ?? 0),
@@ -886,7 +885,7 @@ export class PgStore implements Store {
 
   async adminModerateUser(
     userId: number,
-    p: { verified?: boolean; tuanMuda?: boolean; premium?: boolean; banned?: boolean; banReason?: string | null; muted?: boolean; muteDays?: number | null; muteReason?: string | null; clearBio?: boolean; clearName?: boolean },
+    p: { verified?: boolean; premium?: boolean; banned?: boolean; banReason?: string | null; muted?: boolean; muteDays?: number | null; muteReason?: string | null; clearBio?: boolean; clearName?: boolean },
     ownerEmails: string[] = []
   ) {
     const cur = await this.adminGetUser(userId, ownerEmails)
@@ -897,7 +896,6 @@ export class PgStore implements Store {
     const add = (col: string, v: unknown) => { params.push(v); sets.push(`${col} = $${params.length}`) }
     if (p.verified !== undefined) add('verified', p.verified)
     if (p.premium !== undefined) add('premium', p.premium)
-    if (p.tuanMuda !== undefined) add('tuan_muda', p.tuanMuda)
     if (p.banned === true) { sets.push('banned_at = now()'); add('ban_reason', (p.banReason ?? '').trim().slice(0, 200) || null) }
     else if (p.banned === false) sets.push('banned_at = NULL', 'ban_reason = NULL')
     if (p.muted === true) {

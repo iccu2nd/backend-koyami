@@ -242,7 +242,7 @@ export const adminRoutes: FastifyPluginAsync<{
 
   app.patch<{
     Params: { id: number }
-    Body: { verified?: boolean; tuanMuda?: boolean; premium?: boolean; banned?: boolean; banReason?: string; muted?: boolean; muteDays?: number; muteReason?: string; clearBio?: boolean; clearName?: boolean }
+    Body: { verified?: boolean; premium?: boolean; banned?: boolean; banReason?: string; muted?: boolean; muteDays?: number; muteReason?: string; clearBio?: boolean; clearName?: boolean }
   }>(
     '/admin/users/:id',
     {
@@ -258,7 +258,6 @@ export const adminRoutes: FastifyPluginAsync<{
           properties: {
             verified: { type: 'boolean' },
             premium: { type: 'boolean' },
-            tuanMuda: { type: 'boolean' },
             banned: { type: 'boolean' },
             banReason: { type: 'string', maxLength: 200 },
             muted: { type: 'boolean' },
