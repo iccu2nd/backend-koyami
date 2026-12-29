@@ -175,6 +175,16 @@ export class ChatService {
     return data.map(m => (mine.has(m.id) ? { ...m, reactions: (m.reactions ?? []).map(x => ({ ...x, mine: x.emoji === mine.get(m.id) })) } : m))
   }
 
+  /** Siapa saja yang bereaksi pada satu pesan. */
+  async reactors(id: number): Promise<{ userId: number; name: string; avatarV: number; emoji: string }[]> {
+    const { rows } = await this.pool.query(
+      `SELECT u.id, u.username, u.display_name, CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS avatar_v, r.emoji
+         FROM chat_reactions r JOIN users u ON u.id = r.user_id WHERE r.message_id = $1 ORDER BY r.emoji, u.id LIMIT 200`,
+      [id]
+    )
+    return rows.map(r => ({ userId: Number(r.id), name: String(r.display_name || r.username), avatarV: Number(r.avatar_v ?? 0), emoji: String(r.emoji) }))
+  }
+
   /** Satu reaksi per orang per pesan; emoji kosong = cabut. */
   async react(userId: number, id: number, emoji: unknown): Promise<ChatReaction[]> {
     const e = String(emoji ?? '').trim()

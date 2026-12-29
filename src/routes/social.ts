@@ -70,6 +70,15 @@ export const chatRoutes: FastifyPluginAsync<{ auth: AuthService; chat: ChatServi
     }
   )
 
+  app.get(
+    '/chat/:id/reaction',
+    { schema: { tags: ['chat'], summary: 'Daftar orang yang bereaksi pada pesan. Publik.', params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } } } }, config: limit(120) },
+    async (req, reply) => {
+      void reply.header('cache-control', 'no-store')
+      return { data: await chat.reactors((req.params as { id: number }).id) }
+    }
+  )
+
   app.put(
     '/chat/:id/reaction',
     { schema: { tags: ['chat'], summary: 'Reaksi emoji pada pesan (`emoji` kosong = cabut) — wajib login', params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } } }, body: { type: 'object', required: ['emoji'], properties: { emoji: { type: 'string', maxLength: 16 } } } }, config: limit(60) },
