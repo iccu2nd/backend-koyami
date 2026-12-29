@@ -122,7 +122,7 @@ test('validasi payload item & kunci kepemilikan', () => {
   assert.deepEqual(checkPayload('premium', { days: 30 }), { days: 30 })
   assert.throws(() => checkPayload('premium', { days: 0 }), /payload.days/)
   assert.throws(() => checkPayload('frame', { id: 'champ1' }), /payload.id/)
-  for (const id of ['sakura', 'momiji', 'kitsune', 'angel', 'coral', 'leopard', 'kelinci', 'mata', 'tangan', 'tengkorak', 'venom']) assert.deepEqual(checkPayload('frame', { id }), { id })
+  for (const id of ['sakura', 'momiji', 'kitsune', 'angel', 'coral', 'leopard', 'kelinci', 'mata', 'tangan', 'tengkorak', 'venom', 'berry_bunny', 'cat_ears_noir', 'hunny_bunnies', 'lone_wolf', 'lunar_wolf', 'neon_cat_hoodie', 'pochacco', 'ribbon_kitten', 'rose_filigree']) assert.deepEqual(checkPayload('frame', { id }), { id })
   for (const id of ['awan', 'sakura', 'kitsune', 'surga', 'laut']) assert.deepEqual(checkPayload('card', { id }), { id })
   assert.throws(() => checkPayload('card', { id: 'angel' }), /payload.id/)
   assert.throws(() => checkPayload('theme', {}), /payload.id/)

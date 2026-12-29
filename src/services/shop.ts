@@ -41,7 +41,7 @@ export interface BuyResult {
 }
 
 /** Bingkai bergerak: tidak dijual, gratis selama akun Premium. */
-const PREMIUM_FRAMES = ['leopard', 'kelinci', 'mata', 'tangan', 'tengkorak', 'venom']
+const PREMIUM_FRAMES = ['leopard', 'kelinci', 'mata', 'tangan', 'tengkorak', 'venom', 'berry_bunny', 'cat_ears_noir', 'hunny_bunnies', 'lone_wolf', 'lunar_wolf', 'neon_cat_hoodie', 'pochacco', 'ribbon_kitten', 'rose_filigree']
 const isPremiumFrame = (it: ShopItem): boolean => (it.kind === 'frame' && PREMIUM_FRAMES.includes(String(it.payload.id))) || ((it.kind === 'frame' || it.kind === 'theme') && it.payload.premium === true)
 
 export const ownedKey = (kind: string, payload: Record<string, unknown>): string | null => (kind === 'frame' || kind === 'theme' || kind === 'card' ? `${kind}:${String(payload.id ?? '')}` : null)

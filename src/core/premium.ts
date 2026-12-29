@@ -10,7 +10,7 @@ export const premiumPrice = (price: number): number => Math.max(1, Math.round(pr
 export const discountable = (kind: string): boolean => kind === 'frame' || kind === 'theme' || kind === 'card'
 
 export const THEMES = ['ocean', 'sakura', 'aurora', 'sunset', 'gold', 'violet'] as const
-export const FRAMES = ['sakura', 'momiji', 'kitsune', 'angel', 'coral', 'leopard', 'kelinci', 'mata', 'tangan', 'tengkorak', 'venom', 'gold', 'neon', 'flame', 'ice', 'emerald'] as const
+export const FRAMES = ['sakura', 'momiji', 'kitsune', 'angel', 'coral', 'leopard', 'kelinci', 'mata', 'tangan', 'tengkorak', 'venom', 'gold', 'neon', 'flame', 'ice', 'emerald', 'berry_bunny', 'cat_ears_noir', 'hunny_bunnies', 'lone_wolf', 'lunar_wolf', 'neon_cat_hoodie', 'pochacco', 'ribbon_kitten', 'rose_filigree'] as const
 export const CARDS = ['awan', 'sakura', 'kitsune', 'surga', 'laut'] as const
 export const CHAMP_FRAMES = ['champ1', 'champ2', 'champ3'] as const
 export const isChampFrame = (f: unknown): boolean => (CHAMP_FRAMES as readonly unknown[]).includes(f)
