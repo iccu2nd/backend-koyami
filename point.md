@@ -1118,3 +1118,11 @@
 - Misi, buka app, streak tidak dikurangi; giveaway tidak dipajaki; saldo lama tetap.
 - Penguras: item musiman, saran harga 2000–5000 coins.
 - Menggantikan batas 160. Belum dites jalan.
+
+## 30 Des 2026 — Premium hadiah lewat kode redeem
+- App: halaman Premium ada "Beli sebagai hadiah" (pesan WA beda) dan "Punya kode? Tukar".
+- Kode Premium bisa membawa bonus Coins (migrasi 100_redeem_bonus.sql, redeem.ts, Panel Admin tab Redeem).
+- Masa berlaku kode default 90 hari.
+- Sudah ada sebelumnya: hari Premium ditambahkan (tidak tertimpa), redeem dibatasi 8x per menit.
+- PENTING: saklar Premium di Admin > User = permanen. Paket berbayar pakai kode, juga untuk beli sendiri.
+- Urutan pasang: deploy backend + migrasi dulu, baru rilis app. Belum dites build / jalan.

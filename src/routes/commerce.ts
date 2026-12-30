@@ -254,7 +254,8 @@ export const redeemRoutes: FastifyPluginAsync<{ auth: AuthService; redeem: Redee
           rewardType: { type: 'string', enum: ['premium', 'coins'] },
           rewardAmount: int(1, 1_000_000),
           maxUses: int(1, 100_000),
-          days: int(1, 365)
+          days: int(1, 365),
+          bonusCoins: int(0, 1_000_000)
         }
       }
     }

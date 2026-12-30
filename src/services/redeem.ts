@@ -9,6 +9,7 @@ export interface NewCode {
   rewardAmount: number
   maxUses: number
   days: number
+  bonusCoins?: number
 }
 
 const normalize = (s: string): string => s.trim().toUpperCase()
@@ -18,6 +19,7 @@ const toCode = (r: Record<string, any>) => ({
   code: String(r.code),
   rewardType: String(r.reward_type),
   rewardAmount: Number(r.reward_amount),
+  bonusCoins: Number(r.bonus_coins ?? 0),
   maxUses: Number(r.max_uses),
   uses: Number(r.uses ?? 0),
   expiresAt: new Date(r.expires_at).getTime()
@@ -38,10 +40,11 @@ export class RedeemService {
       if (!ins.rows.length) throw new ConflictError('Kamu sudah memakai kode ini')
       if (k.rewardType === 'premium') {
         await c.query('UPDATE users SET premium_until = GREATEST(COALESCE(premium_until, now()), now()) + make_interval(days => $2::int) WHERE id = $1', [userId, k.rewardAmount])
+        if (k.bonusCoins > 0) await postCoins(c, userId, k.bonusCoins, 'redeem', `rd:${k.id}`, `Bonus kode redeem ${k.code}`)
       } else {
         await postCoins(c, userId, k.rewardAmount, 'redeem', `rd:${k.id}`, `Kode redeem ${k.code}`)
       }
-      return { rewardType: k.rewardType, rewardAmount: k.rewardAmount }
+      return { rewardType: k.rewardType, rewardAmount: k.rewardAmount, bonusCoins: k.rewardType === 'premium' ? k.bonusCoins : 0 }
     })
   }
 
@@ -58,9 +61,9 @@ export class RedeemService {
     if (!/^[A-Z0-9-]{4,32}$/.test(code)) throw new ValidationError('Kode 4 sampai 32 karakter: huruf, angka, atau tanda hubung')
     if (p.rewardType === 'premium' && p.rewardAmount > 365) throw new ValidationError('Koyami Plus maksimal 365 hari')
     const { rows } = await this.pool.query(
-      `INSERT INTO redeem_codes (code, reward_type, reward_amount, max_uses, expires_at)
-       VALUES ($1, $2, $3, $4, now() + make_interval(days => $5::int)) ON CONFLICT (code) DO NOTHING RETURNING *`,
-      [code, p.rewardType, p.rewardAmount, p.maxUses, p.days]
+      `INSERT INTO redeem_codes (code, reward_type, reward_amount, max_uses, expires_at, bonus_coins)
+       VALUES ($1, $2, $3, $4, now() + make_interval(days => $5::int), $6) ON CONFLICT (code) DO NOTHING RETURNING *`,
+      [code, p.rewardType, p.rewardAmount, p.maxUses, p.days, p.rewardType === 'premium' ? p.bonusCoins ?? 0 : 0]
     )
     if (!rows[0]) throw new ConflictError('Kode itu sudah ada')
     return toCode(rows[0])
