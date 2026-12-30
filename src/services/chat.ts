@@ -62,9 +62,12 @@ export function cleanChat(raw: unknown, allowEmpty = false): string {
 export interface ChatReplyNotifier {
   chatReply(userId: number, fromName: string, body: string, msgId: number): Promise<boolean>
   chatMention?(userId: number, fromName: string, body: string, msgId: number): Promise<boolean>
+  chatEveryone?(fromId: number, fromName: string, body: string, msgId: number): Promise<boolean>
 }
 
 const MAX_MENTIONS = 5
+const EVERYONE_RE = /(?<![A-Za-z0-9@])@everyone(?![A-Za-z0-9])/i
+const EVERYONE_COOLDOWN_MS = 10 * 60_000
 const MENTION_RE = /(?<![A-Za-z0-9@])@([A-Za-z0-9]{3,20})(?![A-Za-z0-9])/g
 
 /** Username yang disebut dengan @ di dalam pesan (huruf kecil, unik, maks. MAX_MENTIONS). Aturannya sama dengan USERNAME_RE. */
@@ -83,6 +86,8 @@ export const plainTags = (text: string): string => text.replace(TAG_RE, '@$1')
 export const taggedIds = (text: string): number[] => [...new Set([...text.matchAll(TAG_RE)].map(m => Number(m[2])))].filter(n => n > 0 && n <= 2147483647).slice(0, MAX_MENTIONS)
 
 export class ChatService {
+  private everyoneAt = 0
+
   constructor(
     private readonly pool: Pool,
     private readonly ownerEmails: string[] = [],
@@ -214,6 +219,12 @@ export class ChatService {
     const text = cleanChat(body, !!stickerUrl)
     const recent = await this.pool.query("SELECT count(*)::int AS n FROM chat_messages WHERE user_id = $1 AND created_at > now() - interval '10 seconds'", [userId])
     if (Number(recent.rows[0]?.n ?? 0) >= BURST) throw new AppError(429, 'RATE_LIMITED', 'Terlalu cepat, tunggu sebentar sebelum mengirim lagi')
+    let everyone = false
+    if (EVERYONE_RE.test(text)) {
+      const { rows: u } = await this.pool.query('SELECT email FROM users WHERE id = $1', [userId])
+      everyone = this.ownerEmails.includes(String(u[0]?.email ?? '').toLowerCase())
+      if (everyone && Date.now() - this.everyoneAt < EVERYONE_COOLDOWN_MS) throw new AppError(429, 'RATE_LIMITED', '@everyone hanya bisa dipakai 10 menit sekali')
+    }
     let reply: ChatReplyRef | null = null
     if (replyToId != null) {
       const q = await this.pool.query(`${SELECT} WHERE m.id = $1`, [replyToId])
@@ -234,7 +245,11 @@ export class ChatService {
     if (reply && reply.userId > 0 && reply.userId !== userId) {
       void this.push?.chatReply(reply.userId, item.user.displayName || item.user.username, plainTags(item.body) || 'Stiker', item.id).catch(() => {})
     }
-    const tagged = taggedIds(text)
+    if (everyone) {
+      this.everyoneAt = Date.now()
+      void this.push?.chatEveryone?.(userId, item.user.displayName || item.user.username, plainTags(item.body), item.id).catch(() => {})
+    }
+    const tagged = everyone ? [] : taggedIds(text)
     if (tagged.length) void this.notifyMentions(userId, tagged, reply?.userId ?? 0, item).catch(() => {})
     return item
   }
