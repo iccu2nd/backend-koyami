@@ -59,6 +59,9 @@ interface PublicProfile {
   frame: string
   card: string
   memberNo: number
+  likes: number
+  /** apakah pelihat sudah menyukai profil ini */
+  liked: boolean
   /** true = profil privat dan pelihat bukan teman: isinya dikosongkan. */
   locked: boolean
   visibility: string
@@ -339,9 +342,11 @@ export class AuthService {
       `SELECT u.id, u.username, u.email, u.display_name AS "displayName", u.bio, u.gender, u.xp, u.verified, ${isPremiumSql('u')} AS premium, u.theme, u.frame, u.card, u.member_no AS "memberNo", u.owned_styles AS "ownedStyles", u.verified_hidden, u.hide_pill, u.last_seen_hidden, u.reading_hidden, u.favorites_hidden, u.comments_hidden, u.profile_visibility, u.created_at AS "createdAt",
               CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS "avatarV",
               (SELECT count(*)::int FROM comments c WHERE c.user_id = u.id) AS "commentCount",
+              (SELECT count(*)::int FROM profile_likes l WHERE l.user_id = u.id) AS "likes",
+              EXISTS (SELECT 1 FROM profile_likes l WHERE l.user_id = u.id AND l.liker_id = $2::int) AS "liked",
               COALESCE((SELECT array_agg(to_char(d.day, 'YYYY-MM-DD') ORDER BY d.day DESC) FROM (SELECT day FROM read_days WHERE user_id = u.id ORDER BY day DESC LIMIT 1000) d), '{}') AS "readDays"
          FROM users u WHERE u.id = $1`,
-      [userId]
+      [userId, viewerId ?? null]
     )
     const r = rows[0]
     if (!r) throw new NotFoundError('Pengguna tidak ditemukan')
@@ -362,6 +367,8 @@ export class AuthService {
       level: levelFor(xp).level,
       joinedAt: new Date(r.createdAt).getTime(),
       commentCount: Number(r.commentCount ?? 0),
+      likes: Number(r.likes ?? 0),
+      liked: r.liked === true,
       verified: (r.verified === true || isOwner) && r.verified_hidden !== true,
       isOwner,
       premium: r.premium === true,
@@ -375,6 +382,19 @@ export class AuthService {
       streak: r.reading_hidden === true ? null : streakOf((r.readDays as string[] | undefined) ?? [])
     }
     return locked ? { ...profile, bio: '', xp: 0, commentCount: 0, streak: null } : profile
+  }
+
+  /** Suka / batal suka profil; aman dipanggil berulang. */
+  async setProfileLike(userId: number, likerId: number, on: boolean): Promise<void> {
+    if (userId === likerId) throw new ValidationError('Tidak bisa menyukai profil sendiri')
+    if (!on) {
+      await this.pool.query('DELETE FROM profile_likes WHERE user_id = $1 AND liker_id = $2', [userId, likerId])
+      return
+    }
+    const { rows } = await this.pool.query('SELECT 1 FROM users WHERE id = $1', [userId])
+    if (!rows.length) throw new NotFoundError('Pengguna tidak ditemukan')
+    if (!(await this.canView(userId, likerId))) throw new ValidationError('Profil ini tidak bisa disukai')
+    await this.pool.query('INSERT INTO profile_likes (user_id, liker_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [userId, likerId])
   }
 
   async deleteAccount(userId: number): Promise<void> {

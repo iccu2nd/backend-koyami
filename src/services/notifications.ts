@@ -3,7 +3,7 @@ import { originsFor, type CommentOrigin } from './origins.js'
 
 interface NotificationItem {
   id: string
-  kind: 'reply' | 'like' | 'friend'
+  kind: 'reply' | 'like' | 'friend' | 'profilelike'
   at: number
   unread: boolean
   target: string
@@ -56,6 +56,11 @@ export class NotificationService {
                 u.id, u.username, u.display_name, CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END
            FROM friendships fr JOIN users u ON u.id = fr.requester
           WHERE NOT fr.accepted AND fr.requester <> $1 AND (fr.user_a = $1 OR fr.user_b = $1)
+         UNION ALL
+         SELECT 'profilelike', 'p' || pl.liker_id, pl.created_at, '', '', 0, NULL::bigint,
+                u.id, u.username, u.display_name, CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END
+           FROM profile_likes pl JOIN users u ON u.id = pl.liker_id
+          WHERE pl.user_id = $1
        ) x ORDER BY x.at DESC LIMIT $2`,
       [userId, limit]
     )
@@ -69,7 +74,7 @@ export class NotificationService {
       seen = r.rows[0] ? new Date(r.rows[0].notif_seen_at).getTime() : 0
       infoSeen = r.rows[0] ? new Date(r.rows[0].info_seen_at).getTime() : 0
     }
-    const origins = await originsFor(this.pool, rows.filter(r => r.kind !== 'friend').map(r => String(r.target)))
+    const origins = await originsFor(this.pool, rows.filter(r => r.kind !== 'friend' && r.kind !== 'profilelike').map(r => String(r.target)))
     return {
       seenAt: seen,
       infoSeenAt: infoSeen,
@@ -77,7 +82,7 @@ export class NotificationService {
         const at = new Date(r.at).getTime()
         return {
           id: String(r.id),
-          kind: r.kind === 'like' ? 'like' : r.kind === 'friend' ? 'friend' : 'reply',
+          kind: r.kind === 'like' || r.kind === 'friend' || r.kind === 'profilelike' ? r.kind : 'reply',
           at,
           unread: r.kind === 'friend' || at > seen,
           target: String(r.target),
@@ -85,7 +90,7 @@ export class NotificationService {
           parentId: r.pid == null ? null : Number(r.pid),
           text: snip(r.text),
           actor: { id: Number(r.uid), username: r.username, displayName: r.display_name ?? '', avatarV: Number(r.avatar_v ?? 0) },
-          origin: r.kind === 'friend' ? undefined : origins.get(String(r.target))
+          origin: r.kind === 'friend' || r.kind === 'profilelike' ? undefined : origins.get(String(r.target))
         } as NotificationItem
       })
     }
@@ -105,6 +110,7 @@ export class NotificationService {
        + (SELECT count(*) FROM comment_votes v JOIN comments cm ON cm.id = v.comment_id
            WHERE v.created_at > u.notif_seen_at AND v.value = 1 AND v.user_id <> u.id AND cm.user_id = u.id)
        + (SELECT count(*) FROM friendships fr WHERE NOT fr.accepted AND fr.requester <> u.id AND (fr.user_a = u.id OR fr.user_b = u.id))
+       + (SELECT count(*) FROM profile_likes pl WHERE pl.user_id = u.id AND pl.created_at > u.notif_seen_at)
        )::int AS notif,
        (SELECT count(*) FROM announcements a WHERE a.active AND (a.expires_at IS NULL OR a.expires_at > now()) AND a.created_at > u.info_seen_at)::int AS info
        FROM users u WHERE u.id = $1`,

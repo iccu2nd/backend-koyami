@@ -77,6 +77,17 @@ export const authRoutes: FastifyPluginAsync<{ auth: AuthService; storage?: Stora
     }
   )
 
+  app.put(
+    '/users/:id/like',
+    { schema: { tags: ['auth'], summary: 'Suka / batal suka profil — wajib login', params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } } }, body: { type: 'object', required: ['on'], properties: { on: { type: 'boolean' } } } }, config: limit(30) },
+    async (req, reply) => {
+      const user = await auth.me(req.headers.authorization)
+      await auth.setProfileLike((req.params as { id: number }).id, user.id, (req.body as { on: boolean }).on)
+      reply200(reply)
+      return { data: { ok: true } }
+    }
+  )
+
   app.patch(
     '/auth/me',
     {
