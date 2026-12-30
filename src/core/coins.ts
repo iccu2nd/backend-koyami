@@ -8,9 +8,6 @@ export const COIN_REWARDS = {
   daily: 2,
   readday: 4,
   chapter: { min: 3, max: 5 },
-  // Per hari (WIB): coins penuh sampai Soft, lalu 1 per chapter (Premium 2) sampai Cap. Premium ikut pengali premiumCoins.
-  chapterDailySoft: 120,
-  chapterDailyCap: 200,
   season: { 1: 300, 2: 200, 3: 100 } as Record<number, number>
 } as const
 

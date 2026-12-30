@@ -97,7 +97,7 @@ export const adminShopRoutes: FastifyPluginAsync<{ auth: AuthService; coins: Coi
 
   app.get('/admin/shop/items', { onRequest: guard, config: strict, schema: { hide: true } }, async () => ({ data: await shop.adminList() }))
 
-  app.put<{ Params: { id: string }; Body: { kind: string; name: string; description?: string; price: number; payload: Record<string, unknown>; active?: boolean; sort?: number; availableUntil?: number | null } }>(
+  app.put<{ Params: { id: string }; Body: { kind: string; name: string; description?: string; price: number; payload: Record<string, unknown>; active?: boolean; sort?: number } }>(
     '/admin/shop/items/:id',
     {
       onRequest: guard,
@@ -116,8 +116,7 @@ export const adminShopRoutes: FastifyPluginAsync<{ auth: AuthService; coins: Coi
             price: { type: 'integer', minimum: 1, maximum: 1_000_000_000 },
             payload: { type: 'object' },
             active: { type: 'boolean' },
-            sort: { type: 'integer', minimum: -1000, maximum: 100000 },
-            availableUntil: { type: ['integer', 'null'], minimum: 0 }
+            sort: { type: 'integer', minimum: -1000, maximum: 100000 }
           }
         }
       }
