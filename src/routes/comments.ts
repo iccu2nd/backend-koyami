@@ -69,7 +69,10 @@ export const commentRoutes: FastifyPluginAsync<{ auth: AuthService; comments: Co
     async (req, reply) => {
       const q = req.query as { limit?: number; before?: number }
       void reply.header('cache-control', 'no-store')
-      return { data: await comments.mine((req.params as { id: number }).id, q.limit ?? 20, q.before, auth.viewerId(req.headers.authorization)) }
+      const id = (req.params as { id: number }).id
+      const viewer = req.headers.authorization ? await auth.me(req.headers.authorization).then(u => u.id).catch(() => undefined) : undefined
+      if (!(await auth.canViewComments(id, viewer))) return { data: { total: 0, hasMore: false, items: [] } }
+      return { data: await comments.mine(id, q.limit ?? 20, q.before, viewer ?? null) }
     }
   )
 

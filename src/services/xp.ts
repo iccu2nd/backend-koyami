@@ -4,6 +4,7 @@ import { isPremiumSql, premiumCoins, premiumXp, visibleFrame } from '../core/pre
 import { PROVIDER_KEYS, type ProviderKey } from '../core/types.js'
 import { CHAPTER_COIN_MIN_SECS, COIN_REWARDS, MAX_COINS, chapterCoins, streakBonus } from '../core/coins.js'
 import { applyShields } from './shield.js'
+import { inTx } from './coins.js'
 import { CLIENT_KINDS, XP_RULES, levelFor, streakOf, seasonWindow, type Streak, type XpKind } from '../core/xp.js'
 
 const REF_RE = /^[a-z0-9_-]{2,20}:[^\s]{1,300}$/i
@@ -18,11 +19,17 @@ const COIN_SQL = `WITH u AS (SELECT id, coins FROM users WHERE id = $1::int FOR 
  UPDATE users SET coins = coins + (SELECT delta FROM ins) WHERE id = $1::int AND EXISTS (SELECT 1 FROM ins) RETURNING (SELECT delta FROM ins) AS gained`
 
 const CHAPTER_COIN_SQL = `WITH u AS (SELECT id, coins, ${isPremiumSql()} AS prem FROM users WHERE id = $1::int FOR UPDATE),
- a AS (SELECT u.id, u.coins, CASE WHEN u.prem THEN $6::bigint ELSE $2::bigint END AS amt FROM u),
+ d AS (SELECT u.id, u.coins, u.prem, (SELECT COALESCE(SUM(t.delta), 0) FROM coin_transactions t
+        WHERE t.user_id = u.id AND t.kind = 'chapter' AND t.created_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Jakarta') AT TIME ZONE 'Asia/Jakarta') AS got FROM u),
+ a AS (SELECT d.id, d.coins, LEAST(
+        CASE WHEN d.got < (CASE WHEN d.prem THEN $8::bigint ELSE $7::bigint END)
+             THEN LEAST(CASE WHEN d.prem THEN $6::bigint ELSE $2::bigint END, (CASE WHEN d.prem THEN $8::bigint ELSE $7::bigint END) - d.got)
+             ELSE CASE WHEN d.prem THEN 2 ELSE 1 END END,
+        (CASE WHEN d.prem THEN $10::bigint ELSE $9::bigint END) - d.got) AS amt FROM d),
  ins AS (
    INSERT INTO coin_transactions (user_id, delta, balance, kind, ref, note)
    SELECT a.id, a.amt, a.coins + a.amt, 'chapter', $3::text, 'Membaca chapter' FROM a
-   WHERE a.coins + a.amt <= $4::bigint
+   WHERE a.amt > 0 AND a.coins + a.amt <= $4::bigint
      AND EXISTS (SELECT 1 FROM xp_events WHERE user_id = $1::int AND kind = 'read' AND ref = $3::text AND created_at <= now() - ($5::int * interval '1 second'))
    ON CONFLICT DO NOTHING RETURNING delta
  )
@@ -87,7 +94,12 @@ export class XpService {
   private async awardChapterCoins(userId: number, ref: string): Promise<number> {
     try {
       const base = chapterCoins()
-      const { rows } = await this.pool.query(CHAPTER_COIN_SQL, [userId, base, ref, MAX_COINS, CHAPTER_COIN_MIN_SECS, premiumCoins(base)])
+      const { chapterDailySoft: soft, chapterDailyCap: cap } = COIN_REWARDS
+      // Kunci baris user dulu: tanpa ini request paralel membaca total hari ini yang sama dan menembus batas.
+      const { rows } = await inTx(this.pool, async c => {
+        await c.query('SELECT 1 FROM users WHERE id = $1 FOR UPDATE', [userId])
+        return c.query(CHAPTER_COIN_SQL, [userId, base, ref, MAX_COINS, CHAPTER_COIN_MIN_SECS, premiumCoins(base), soft, premiumCoins(soft), cap, premiumCoins(cap)])
+      })
       return rows.length ? Number(rows[0].gained ?? 0) || 0 : 0
     } catch {
       return 0

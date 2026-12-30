@@ -23,6 +23,7 @@ export interface ShopItem {
 export interface AdminShopItem extends ShopItem {
   active: boolean
   sort: number
+  availableUntil: number | null
 }
 
 export interface Purchase {
@@ -93,16 +94,20 @@ const toItem = (r: Record<string, unknown>, owned: string[]): ShopItem => {
   }
 }
 
+const untilMs = (v: unknown): number | null => (v ? new Date(v as string).getTime() : null)
+const expired = (v: unknown): boolean => { const t = untilMs(v); return t !== null && t <= Date.now() }
+
 export class ShopService {
   constructor(private readonly pool: Pool) {}
 
   async list(userId: number | null): Promise<{ coins: number | null; shields: number; freeShields: number; tickets: number; items: ShopItem[] }> {
     const [items, me] = await Promise.all([
-      this.pool.query('SELECT id, kind, name, description, price, payload FROM shop_items WHERE active ORDER BY sort, id'),
+      this.pool.query('SELECT id, kind, name, description, price, payload, available_until FROM shop_items WHERE active ORDER BY sort, id'),
       userId ? this.pool.query(`SELECT coins, owned_styles, streak_shields, ${freeLeftSql} AS free_shields, dl_tickets, ${isPremiumSql()} AS prem FROM users WHERE id = $1`, [userId]) : Promise.resolve({ rows: [] as Record<string, unknown>[] })
     ])
     const owned = (me.rows[0]?.owned_styles as string[] | undefined) ?? []
-    return { coins: me.rows[0] ? Number(me.rows[0].coins) : null, shields: Number(me.rows[0]?.streak_shields ?? 0), freeShields: Number(me.rows[0]?.free_shields ?? 0), tickets: Number(me.rows[0]?.dl_tickets ?? 0), items: items.rows.map(r => withDiscount(toItem(r, owned), me.rows[0]?.prem === true)) }
+    return { coins: me.rows[0] ? Number(me.rows[0].coins) : null, shields: Number(me.rows[0]?.streak_shields ?? 0), freeShields: Number(me.rows[0]?.free_shields ?? 0), tickets: Number(me.rows[0]?.dl_tickets ?? 0), // Item musiman yang sudah lewat hanya tetap tampil untuk yang sudah memilikinya (supaya masih bisa dipakai).
+    items: items.rows.map(r => ({ it: toItem(r, owned), gone: expired(r.available_until) })).filter(x => !x.gone || x.it.owned).map(x => withDiscount(x.it, me.rows[0]?.prem === true)) }
   }
 
   async buy(userId: number, itemId: unknown, requestId?: unknown): Promise<BuyResult> {
@@ -114,7 +119,7 @@ export class ShopService {
       const u = await c.query(`SELECT coins, premium, owned_styles, streak_shields, ${isPremiumSql()} AS prem FROM users WHERE id = $1 FOR UPDATE`, [userId])
       if (!u.rows[0]) throw new NotFoundError('Akun tidak ditemukan')
       const owned = (u.rows[0].owned_styles as string[] | null) ?? []
-      const it = await c.query('SELECT id, kind, name, description, price, payload FROM shop_items WHERE id = $1 AND active', [itemId])
+      const it = await c.query('SELECT id, kind, name, description, price, payload FROM shop_items WHERE id = $1 AND active AND (available_until IS NULL OR available_until > now())', [itemId])
       if (!it.rows[0]) throw new NotFoundError('Item tidak tersedia')
       const row = it.rows[0] as Record<string, unknown>
       const item = withDiscount(toItem(row, owned), u.rows[0].prem === true)
@@ -158,24 +163,25 @@ export class ShopService {
   }
 
   async adminList(): Promise<AdminShopItem[]> {
-    const { rows } = await this.pool.query('SELECT id, kind, name, description, price, payload, active, sort FROM shop_items ORDER BY sort, id')
-    return rows.map((r: Record<string, unknown>) => ({ ...toItem(r, []), active: r.active === true, sort: Number(r.sort) }))
+    const { rows } = await this.pool.query('SELECT id, kind, name, description, price, payload, active, sort, available_until FROM shop_items ORDER BY sort, id')
+    return rows.map((r: Record<string, unknown>) => ({ ...toItem(r, []), active: r.active === true, sort: Number(r.sort), availableUntil: untilMs(r.available_until) }))
   }
 
-  async adminUpsert(id: string, b: { kind: string; name: string; description?: string; price: number; payload: unknown; active?: boolean; sort?: number }): Promise<AdminShopItem> {
+  async adminUpsert(id: string, b: { kind: string; name: string; description?: string; price: number; payload: unknown; active?: boolean; sort?: number; availableUntil?: number | null }): Promise<AdminShopItem> {
     if (!ITEM_ID_RE.test(id)) throw new ValidationError('id item: 2–40 karakter, huruf kecil/angka/_')
     const name = String(b.name ?? '').trim()
     if (!name || name.length > 60) throw new ValidationError('Nama item 1–60 karakter')
     if (!Number.isInteger(b.price) || b.price < 1 || b.price > 1_000_000_000) throw new ValidationError('Harga harus bilangan bulat ≥ 1')
     const payload = checkPayload(b.kind, b.payload)
     const { rows } = await this.pool.query(
-      `INSERT INTO shop_items (id, kind, name, description, price, payload, active, sort) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)
+      `INSERT INTO shop_items (id, kind, name, description, price, payload, active, sort, available_until) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, to_timestamp($9::bigint / 1000.0))
        ON CONFLICT (id) DO UPDATE SET kind = EXCLUDED.kind, name = EXCLUDED.name, description = EXCLUDED.description, price = EXCLUDED.price,
-         payload = EXCLUDED.payload, active = EXCLUDED.active, sort = EXCLUDED.sort
-       RETURNING id, kind, name, description, price, payload, active, sort`,
-      [id, b.kind, name, (b.description ?? '').trim().slice(0, 200), b.price, JSON.stringify(payload), b.active !== false, b.sort ?? 0]
+         payload = EXCLUDED.payload, active = EXCLUDED.active, sort = EXCLUDED.sort,
+         available_until = CASE WHEN $10::boolean THEN EXCLUDED.available_until ELSE shop_items.available_until END
+       RETURNING id, kind, name, description, price, payload, active, sort, available_until`,
+      [id, b.kind, name, (b.description ?? '').trim().slice(0, 200), b.price, JSON.stringify(payload), b.active !== false, b.sort ?? 0, b.availableUntil ?? null, b.availableUntil !== undefined]
     )
-    return { ...toItem(rows[0], []), active: rows[0].active === true, sort: Number(rows[0].sort) }
+    return { ...toItem(rows[0], []), active: rows[0].active === true, sort: Number(rows[0].sort), availableUntil: untilMs(rows[0].available_until) }
   }
 
   async adminDeactivate(id: string): Promise<boolean> {
