@@ -36,6 +36,7 @@ import { ShopService } from './services/shop.js'
 import { CommentService } from './services/comments.js'
 import { StickerService } from './services/stickers.js'
 import { LibraryService } from './services/library.js'
+import { syncDevAccounts } from './services/dev.js'
 import { NotificationService } from './services/notifications.js'
 import { PremiumService } from './services/premium.js'
 import { PushService } from './services/push.js'
@@ -71,6 +72,7 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
     const applied = await migrate(pool)
     if (applied.length) log.info({ applied }, 'migrations applied')
   }
+  await syncDevAccounts(pool, cfg.auth.devEmails).catch(e => log.warn({ err: (e as Error).message }, 'dev accounts sync failed'))
   const storage = new StorageManager(pool, log, cfg.storage, cfg.serverless)
   const store = new PgStore(pool, storage)
   const push = new PushService(cfg.firebaseServiceAccount, app.log, store)

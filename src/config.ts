@@ -32,6 +32,7 @@ export const config = {
     tokenTtlSec: 90 * 24 * 3600,
     googleClientId: env.GOOGLE_CLIENT_ID ?? '',
     ownerEmails: (env.OWNER_EMAILS ?? '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean),
+    devEmails: (env.DEV_EMAILS ?? '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean),
   },
   storage: {
     enabled: env.STORAGE_MANAGER !== '0',

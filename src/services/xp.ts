@@ -173,7 +173,7 @@ export class XpService {
              FROM xp_events e WHERE e.day >= $1::date GROUP BY e.user_id
          )
          SELECT w.user_id, row_number() OVER (ORDER BY w.wxp DESC, w.last_at ASC, w.user_id ASC)::int AS rank
-           FROM w JOIN users u ON u.id = w.user_id WHERE u.banned_at IS NULL
+           FROM w JOIN users u ON u.id = w.user_id WHERE u.banned_at IS NULL AND NOT u.is_dev
           ORDER BY rank LIMIT 3`,
         [win.startDay]
       )
@@ -194,7 +194,7 @@ export class XpService {
          SELECT w.user_id, w.wxp, u.username, u.display_name, u.xp, u.email, u.verified, ${isPremiumSql('u')} AS premium, u.frame, u.owned_styles, u.verified_hidden,
                 CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS avatar_v,
                 row_number() OVER (ORDER BY w.wxp DESC, w.last_at ASC, w.user_id ASC)::int AS rank
-           FROM w JOIN users u ON u.id = w.user_id WHERE u.banned_at IS NULL
+           FROM w JOIN users u ON u.id = w.user_id WHERE u.banned_at IS NULL AND NOT u.is_dev
        )
        SELECT r.*, (SELECT count(*) FROM r)::int AS total FROM r WHERE r.rank <= $2::int OR r.user_id = $3::int ORDER BY r.rank`,
       [win.startDay, limit, meId ?? 0]
@@ -239,7 +239,7 @@ export class XpService {
          SELECT u.id AS user_id, u.xp, u.username, u.display_name, u.email, u.verified, ${isPremiumSql('u')} AS premium, u.frame, u.owned_styles, u.verified_hidden,
                 CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS avatar_v,
                 row_number() OVER (ORDER BY u.xp DESC, u.id ASC)::int AS rank
-           FROM users u WHERE u.banned_at IS NULL AND u.xp > 0
+           FROM users u WHERE u.banned_at IS NULL AND NOT u.is_dev AND u.xp > 0
        )
        SELECT r.*, (SELECT count(*) FROM r)::int AS total FROM r WHERE r.rank <= $1::int OR r.user_id = $2::int ORDER BY r.rank`,
       [limit, meId ?? 0]

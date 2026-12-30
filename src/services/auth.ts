@@ -1,3 +1,4 @@
+import { syncDevAccounts } from './dev.js'
 import { randomBytes } from 'node:crypto'
 import type { Pool } from 'pg'
 import type { Config } from '../config.js'
@@ -477,6 +478,11 @@ export class AuthService {
     if (!rows[0].verified && this.cfg.ownerEmails.includes(t.email.toLowerCase())) {
       const upd = await this.pool.query('UPDATE users SET verified = true WHERE id = $1 RETURNING ' + COLS, [rows[0].id])
       if (upd.rows[0]) rows = upd.rows
+    }
+    if (this.cfg.devEmails?.includes(t.email.toLowerCase())) {
+      await syncDevAccounts(this.pool, this.cfg.devEmails)
+      this.forgetRow(rows[0].id)
+      rows = (await this.pool.query('SELECT ' + COLS + ' FROM users WHERE id = $1', [rows[0].id])).rows
     }
     return this.issue(rows[0])
   }

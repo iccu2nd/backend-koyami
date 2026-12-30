@@ -39,7 +39,7 @@ const RANKED = `
     FROM (
       SELECT e.user_id, sum(e.xp)::int AS wxp, max(e.created_at) AS last_at
         FROM xp_events e WHERE e.day >= $1::date AND e.day < $2::date GROUP BY e.user_id
-    ) w JOIN users u ON u.id = w.user_id WHERE u.banned_at IS NULL`
+    ) w JOIN users u ON u.id = w.user_id WHERE u.banned_at IS NULL AND NOT u.is_dev`
 
 const INSERT_SQL = `
 INSERT INTO season_winners (season, season_start, rank, user_id, season_xp)

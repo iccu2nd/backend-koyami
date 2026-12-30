@@ -49,6 +49,7 @@ export const BACKUP_TABLES: TableSpec[] = [
   { name: 'comments', key: [{ col: 'id', type: 'bigint' }], page: 1000, serial: 'id' },
   { name: 'stickers', key: [{ col: 'id', type: 'bigint' }], page: 500, serial: 'id' },
   { name: 'comment_votes', key: [{ col: 'comment_id', type: 'bigint' }, { col: 'user_id', type: 'integer' }], page: 2000 },
+  { name: 'profile_likes', key: [{ col: 'user_id', type: 'integer' }, { col: 'liker_id', type: 'integer' }], page: 2000, optional: true },
   { name: 'xp_events', key: [{ col: 'id', type: 'bigint' }], page: 2000, serial: 'id' },
   { name: 'read_days', key: [{ col: 'user_id', type: 'integer' }, { col: 'day', type: 'date' }], page: 2000 },
   { name: 'reading_progress', key: [{ col: 'user_id', type: 'integer' }, { col: 'series_id', type: 'text' }], page: 500 },
