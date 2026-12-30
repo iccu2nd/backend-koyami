@@ -203,6 +203,25 @@ export const friendRoutes: FastifyPluginAsync<{ auth: AuthService; friends: Frie
     }
   )
 
+  app.put(
+    '/friends/:id/messages/:messageId/reaction',
+    {
+      schema: {
+        tags: ['friends'],
+        summary: 'Reaksi emoji pada pesan pribadi (`emoji` kosong = cabut) — hanya sesama teman',
+        params: { type: 'object', required: ['id', 'messageId'], properties: { id: { type: 'integer', minimum: 1, maximum: 2147483647 }, messageId: { type: 'integer', minimum: 1 } } },
+        body: { type: 'object', required: ['emoji'], properties: { emoji: { type: 'string', maxLength: 16 } } }
+      },
+      config: { rateLimit: { max: 60, timeWindow: '1 minute' } }
+    },
+    async (req, reply) => {
+      const me = await auth.me(req.headers.authorization)
+      const p = req.params as { id: number; messageId: number }
+      void reply.header('cache-control', 'private, no-store')
+      return { data: await friends.react(me.id, Number(p.id), Number(p.messageId), (req.body as { emoji: string }).emoji) }
+    }
+  )
+
   app.get(
     '/friends/:id/read',
     { schema: { tags: ['friends'], summary: 'Id pesan terakhirmu yang sudah dibaca teman', params }, config: { rateLimit: { max: 120, timeWindow: '1 minute' } } },

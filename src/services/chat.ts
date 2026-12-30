@@ -4,6 +4,7 @@ import { isPremiumSql, visibleFrame } from '../core/premium.js'
 import { giveawayInfo, type GiveawayInfo } from '../core/giveaway.js'
 import { levelFor } from '../core/xp.js'
 import type { Hub } from './hub.js'
+import { cleanEmoji } from '../core/emoji.js'
 import { withTopRank, type XpService } from './xp.js'
 
 export const CHAT_KEEP = 200
@@ -187,8 +188,7 @@ export class ChatService {
 
   /** Satu reaksi per orang per pesan; emoji kosong = cabut. */
   async react(userId: number, id: number, emoji: unknown): Promise<ChatReaction[]> {
-    const e = String(emoji ?? '').trim()
-    if (e && (e.length > 16 || !/\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(e) || /[A-Za-z\s<>]/.test(e))) throw new ValidationError('Reaksi harus berupa satu emoji')
+    const e = cleanEmoji(emoji)
     const found = await this.pool.query('SELECT 1 FROM chat_messages WHERE id = $1', [id])
     if (!found.rowCount) throw new NotFoundError('Pesan tidak ditemukan')
     if (e) await this.pool.query('INSERT INTO chat_reactions (message_id, user_id, emoji) VALUES ($1, $2, $3) ON CONFLICT (message_id, user_id) DO UPDATE SET emoji = EXCLUDED.emoji', [id, userId, e])

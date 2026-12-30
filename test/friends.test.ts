@@ -85,3 +85,24 @@ test('chat pribadi: push gagal tidak menggagalkan pengiriman', async () => {
   await flush()
   assert.equal(m.body, 'tetap terkirim')
 })
+
+test('chat pribadi: reaksi dihitung per sudut pandang dan dikirim ke lawan chat', async () => {
+  const events: any[] = []
+  const stored: Record<string, string> = { '2': '❤️' }
+  const pool = {
+    async query(sql: string, p: any[] = []) {
+      if (sql.startsWith('SELECT 1 FROM friendships')) return { rows: [{}] }
+      if (sql.startsWith('UPDATE direct_messages')) {
+        if (p[1]) stored[p[2]] = p[1]
+        else delete stored[p[2]]
+        return { rows: [{ reactions: { ...stored } }] }
+      }
+      throw new Error(`sql tak dikenal: ${sql}`)
+    }
+  }
+  const svc = new FriendService(pool as any, undefined, { emit: (to: number, ev: any) => events.push({ to, ev }) } as any)
+  assert.deepEqual(await svc.react(1, 2, 5, '❤️'), [{ emoji: '❤️', count: 2, mine: true }])
+  assert.deepEqual(events[0], { to: 2, ev: { t: 'react', from: 1, id: 5, reactions: [{ emoji: '❤️', count: 2, mine: true }] } })
+  assert.deepEqual(await svc.react(1, 2, 5, ''), [{ emoji: '❤️', count: 1, mine: false }])
+  await assert.rejects(() => svc.react(1, 2, 5, 'abc'), /satu emoji/)
+})

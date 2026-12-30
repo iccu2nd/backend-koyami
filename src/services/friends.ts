@@ -1,6 +1,7 @@
 import type { Pool } from 'pg'
 import { AppError, NotFoundError, ValidationError } from '../core/errors.js'
 import type { Hub } from './hub.js'
+import { cleanEmoji } from '../core/emoji.js'
 
 const USER_REPORT_REASONS = new Set(['spam', 'harassment', 'inappropriate', 'impersonation', 'other'])
 
@@ -22,7 +23,20 @@ export interface Friend {
   seenHidden?: boolean
 }
 export interface DirectReplyRef { id: number; mine: boolean; body: string; sticker: string | null }
-export interface DirectMessage { id: number; mine: boolean; body: string; at: number; read: boolean; sticker: string | null; replyTo: DirectReplyRef | null }
+export interface DirectMessage { id: number; mine: boolean; body: string; at: number; read: boolean; sticker: string | null; replyTo: DirectReplyRef | null; reactions: DirectReaction[] }
+export interface DirectReaction { emoji: string; count: number; mine: boolean }
+
+/** `{userId: emoji}` dari database -> daftar chip dari sudut pandang [viewer]. */
+function toReactions(raw: unknown, viewer: number): DirectReaction[] {
+  const out = new Map<string, DirectReaction>()
+  for (const [userId, emoji] of Object.entries((raw ?? {}) as Record<string, string>)) {
+    const r = out.get(emoji) ?? { emoji, count: 0, mine: false }
+    r.count++
+    if (Number(userId) === viewer) r.mine = true
+    out.set(emoji, r)
+  }
+  return [...out.values()]
+}
 
 const pair = (a: number, b: number) => (a < b ? [a, b] : [b, a])
 const toFriend = (r: Record<string, unknown>, me = 0): Friend => {
@@ -212,7 +226,7 @@ export class FriendService {
   async messages(me: number, other: number, after = 0, before = 0): Promise<DirectMessage[]> {
     await this.requireFriend(me, other)
     const { rows } = await this.pool.query(
-      `SELECT id, sender, body, created_at, read, sticker_url, reply_to, reply_sender, reply_body, reply_sticker FROM direct_messages
+      `SELECT id, sender, body, created_at, read, sticker_url, reply_to, reply_sender, reply_body, reply_sticker, reactions FROM direct_messages
         WHERE LEAST(sender, receiver) = $1 AND GREATEST(sender, receiver) = $2 AND id > $3 AND ($4::bigint = 0 OR id < $4)
         ORDER BY id ${after > 0 ? 'ASC' : 'DESC'} LIMIT 50`,
       [...pair(me, other), after, before]
@@ -227,7 +241,8 @@ export class FriendService {
     }
     const list = rows.map((r: Record<string, unknown>): DirectMessage => ({
       id: Number(r.id), mine: Number(r.sender) === me, body: String(r.body), at: new Date(r.created_at as string).getTime(), read: r.read === true, sticker: r.sticker_url ? String(r.sticker_url) : null,
-      replyTo: r.reply_to != null ? { id: Number(r.reply_to), mine: Number(r.reply_sender) === me, body: String(r.reply_body ?? ''), sticker: r.reply_sticker ? String(r.reply_sticker) : null } : null
+      replyTo: r.reply_to != null ? { id: Number(r.reply_to), mine: Number(r.reply_sender) === me, body: String(r.reply_body ?? ''), sticker: r.reply_sticker ? String(r.reply_sticker) : null } : null,
+      reactions: toReactions(r.reactions, me)
     }))
     return after > 0 ? list : list.reverse()
   }
@@ -260,13 +275,29 @@ export class FriendService {
     this.dirty(me, other)
     this.hub?.emit(other, {
       t: 'dm', from: me, id: Number(rows[0].id),
-      msg: { id: Number(rows[0].id), mine: false, body: text, at, read: false, sticker, replyTo: reply ? { id: reply.id, mine: reply.sender === other, body: reply.body, sticker: reply.sticker } : null }
+      msg: { id: Number(rows[0].id), mine: false, body: text, at, read: false, sticker, reactions: [], replyTo: reply ? { id: reply.id, mine: reply.sender === other, body: reply.body, sticker: reply.sticker } : null }
     })
     this.notifyMessage(me, other, directPreview(text, sticker), Number(rows[0].id))
     return {
-      id: Number(rows[0].id), mine: true, body: text, at, read: false, sticker,
+      id: Number(rows[0].id), mine: true, body: text, at, read: false, sticker, reactions: [],
       replyTo: reply ? { id: reply.id, mine: reply.sender === me, body: reply.body, sticker: reply.sticker } : null
     }
+  }
+
+  /** Satu reaksi per orang per pesan; emoji kosong = cabut. Satu UPDATE atomik, jadi dua reaksi bersamaan tidak saling menimpa. */
+  async react(me: number, other: number, id: number, emoji: unknown): Promise<DirectReaction[]> {
+    const e = cleanEmoji(emoji)
+    await this.requireFriend(me, other)
+    const { rows } = await this.pool.query(
+      `UPDATE direct_messages
+          SET reactions = CASE WHEN $2::text = '' THEN reactions - $3::text ELSE jsonb_set(reactions, ARRAY[$3::text], to_jsonb($2::text)) END
+        WHERE id = $1 AND LEAST(sender, receiver) = $4 AND GREATEST(sender, receiver) = $5
+        RETURNING reactions`,
+      [id, e, String(me), ...pair(me, other)]
+    )
+    if (!rows[0]) throw new NotFoundError('Pesan tidak ditemukan')
+    this.hub?.emit(other, { t: 'react', from: me, id, reactions: toReactions(rows[0].reactions, other) })
+    return toReactions(rows[0].reactions, me)
   }
 
   async removeMessage(me: number, other: number, id: number): Promise<void> {

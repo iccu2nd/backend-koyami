@@ -3,6 +3,7 @@ import type { WebSocket } from 'ws'
 export type HubEvent =
   | { t: 'dm' | 'read' | 'del'; from: number; id?: number; upTo?: number; msg?: object }
   | { t: 'chat' }
+  | { t: 'react'; from: number; id: number; reactions: { emoji: string; count: number; mine: boolean }[] }
   | { t: 'presence'; from: number; online: boolean }
   | { t: 'online'; n: number }
 

@@ -94,7 +94,14 @@ export class NotificationService {
   async unreadCount(userId: number): Promise<UnreadCount> {
     const { rows } = await this.pool.query(
       `SELECT (
-         (SELECT count(*) FROM comments c WHERE c.created_at > u.notif_seen_at AND ${REPLY_COND.replace(/\$1/g, 'u.id')})
+         -- Dipecah jadi dua jalur (bukan OR EXISTS) supaya masing-masing memakai index; UNION membuang yang terhitung dobel.
+         (SELECT count(*) FROM (
+            SELECT c.id FROM comments c
+             WHERE c.reply_to_user_id = u.id AND c.user_id <> u.id AND c.created_at > u.notif_seen_at
+            UNION
+            SELECT c.id FROM comments p JOIN comments c ON c.parent_id = p.id
+             WHERE p.user_id = u.id AND c.user_id <> u.id AND c.created_at > u.notif_seen_at
+          ) replies)
        + (SELECT count(*) FROM comment_votes v JOIN comments cm ON cm.id = v.comment_id
            WHERE v.created_at > u.notif_seen_at AND v.value = 1 AND v.user_id <> u.id AND cm.user_id = u.id)
        + (SELECT count(*) FROM friendships fr WHERE NOT fr.accepted AND fr.requester <> u.id AND (fr.user_a = u.id OR fr.user_b = u.id))
