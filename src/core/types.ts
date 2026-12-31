@@ -44,6 +44,7 @@ export interface ChapterContent {
   seriesId: string | null
   number: string
   images: string[]
+  text?: string[]
   prev: string | null
   next: string | null
   imageHeaders: Record<string, string>

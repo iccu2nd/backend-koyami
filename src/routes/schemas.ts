@@ -54,6 +54,7 @@ const chapterContent = {
     seriesId: nstr,
     number: str,
     images: { type: 'array', items: str },
+    text: { type: 'array', items: str, description: 'Paragraf chapter novel; images kosong bila terisi' },
     prev: nstr,
     next: nstr,
     imageHeaders: { type: 'object', additionalProperties: str, description: 'Header yang harus dikirim saat mengunduh gambar' }

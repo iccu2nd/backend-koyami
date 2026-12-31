@@ -16,6 +16,10 @@ const decode = (s: string) =>
     .replace(/&#0*(\d+);/g, (_, n) => String.fromCodePoint(Number(n)))
     .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
     .replace(/&hellip;/g, '...')
+    .replace(/&(l|r)dquo;/g, '"')
+    .replace(/&(l|r)squo;/g, "'")
+    .replace(/&mdash;/g, '—')
+    .replace(/&ndash;/g, '–')
     .replace(/&nbsp;/g, ' ')
     .replace(/&apos;/g, "'")
     .replace(/&quot;/g, '"')
@@ -595,17 +599,49 @@ async function probePages(at: (n: number) => string): Promise<string[]> {
   return out
 }
 
+const NOVEL_SKIP = /^(next chapter|prev chapter|previous chapter|chapter \d+$|daftar isi|bookmark|komentar)/i
+
+export function novelText(html: string): string[] {
+  const body = html.replace(/<!--[\s\S]*?-->/g, ' ').replace(/<(script|style|noscript|nav|header|footer|form|head)\b[\s\S]*?<\/\1>/gi, ' ')
+  const runs: { lines: string[]; size: number; start: number; end: number }[] = []
+  for (const m of body.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi)) {
+    const start = m.index ?? 0
+    let run = runs[runs.length - 1]
+    if (!run || /<\/?(?:div|section|article|aside|main|ul|ol|h[1-6])\b/i.test(body.slice(run.end, start))) runs.push((run = { lines: [], size: 0, start, end: start }))
+    run.end = start + m[0].length
+    for (const part of m[1].split(/<br\s*\/?>/i)) {
+      const line = text(part.replace(/<\/?(?:em|i|b|strong|span|u|a)\b[^>]*>/gi, ''))
+      if (!line || NOVEL_SKIP.test(line)) continue
+      run.lines.push(line)
+      run.size += line.length
+    }
+  }
+  if (!runs.length) return []
+  const best = runs.reduce((a, b) => (b.size > a.size ? b : a))
+  const at = runs.indexOf(best)
+  const near = (a: (typeof runs)[number], b: (typeof runs)[number]) => b.start - a.end < 600 && b.lines.length >= 3
+  let from = at
+  let to = at
+  while (from > 0 && runs[from - 1].lines.length >= 3 && runs[from].start - runs[from - 1].end < 600) from--
+  while (to < runs.length - 1 && near(runs[to], runs[to + 1])) to++
+  const lines = runs.slice(from, to + 1).flatMap(r => r.lines)
+  return lines.length >= 3 && lines.join('').length >= 400 ? lines : []
+}
+
 async function chapter(ref: string): Promise<ChapterContent> {
   const [slug, ch] = splitOnce(ref)
   const url = `${BASE}/manga/${pathSegment(slug)}/${pathSegment(ch)}/`
   const html = await http(url)
-  let images = pageImages(html)
-  if (images.length < 3) {
+  const novel = /(^|-)novel(-|$)/i.test(slug) || /\(novel\)/i.test(text(html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1]))
+  const paragraphs = novel ? novelText(html) : []
+  if (novel && !paragraphs.length) throw new UpstreamError(`teks novel tidak ditemukan (html ${html.length}B)`)
+  let images = novel ? [] : pageImages(html)
+  if (!novel && images.length < 3) {
     const at = pagePattern(html)
     const probed = at ? await probePages(at) : []
     if (probed.length > images.length) images = probed
   }
-  if (!images.length) throw new UpstreamError(`gambar chapter tidak ditemukan (html ${html.length}B, ${(html.match(/<img\b/gi) ?? []).length} img)`)
+  if (!novel && !images.length) throw new UpstreamError(`gambar chapter tidak ditemukan (html ${html.length}B, ${(html.match(/<img\b/gi) ?? []).length} img)`)
 
   let prev: string | null = null
   let next: string | null = null
@@ -633,6 +669,7 @@ async function chapter(ref: string): Promise<ChapterContent> {
     seriesId: sid(KEY, slug),
     number: numberFromSlug(ch),
     images,
+    ...(novel ? { text: paragraphs } : {}),
     prev,
     next,
     imageHeaders: imageHeaders()

@@ -549,13 +549,17 @@ export class ScraperService {
     )
   }
 
+  private chapterKey(provider: ProviderKey, ref: string) {
+    return /(^|-)novel(-|:|$)/i.test(ref) ? `cn:${provider}:${ref}` : `c:${provider}:${ref}`
+  }
+
   private chapterFrom(p: ProviderAdapter, ref: string, force = false) {
-    return this.unlessMissing(`c:${p.key}:${ref}`, force, () => this.chapterCached(p, ref, force))
+    return this.unlessMissing(this.chapterKey(p.key, ref), force, () => this.chapterCached(p, ref, force))
   }
 
   private chapterCached(p: ProviderAdapter, ref: string, force: boolean) {
     return this.o.cache.getOrSet<ChapterContent>(
-      `c:${p.key}:${ref}`,
+      this.chapterKey(p.key, ref),
       this.o.cfg.ttl.chapter,
       () => this.call(p, () => p.chapter(ref)),
       this.o.cfg.serverless ? undefined : () => this.o.store.chapterLocal(p.key, ref),
@@ -681,10 +685,11 @@ export class ScraperService {
     number: string
   ): Promise<{ status: 'ok' | 'broken'; source: ProviderKey | null; images: number; bad: number; reason?: string }> {
     const primary = this.adapter(provider)
-    const key = `c:${provider}:${ref}`
+    const key = this.chapterKey(provider, ref)
     const ttl = { fresh: 30 * 24 * 3600_000, stale: this.o.cfg.ttl.chapter.stale }
     const attempt = async (a: ProviderAdapter, r: string) => {
       const c = await this.call(a, () => a.chapter(r))
+      if (c.text?.length) return { c, bad: 0, n: c.text.length, reason: undefined }
       if (!c.images.length) return { c, bad: 0, n: 0, reason: 'tidak ada gambar' }
       const headers = { ...a.imageHeaders(), ...(c.imageHeaders ?? {}) }
       const bad = await this.probeImages(c.images, headers)
@@ -695,7 +700,7 @@ export class ScraperService {
       const r = await attempt(primary, ref)
       last = { n: r.n, bad: r.bad, reason: r.reason ?? '' }
       if (!r.reason) {
-        await this.o.store.saveChapterImages(provider, ref, r.c, provider)
+        if (!r.c.text?.length) await this.o.store.saveChapterImages(provider, ref, r.c, provider)
         await this.o.store.clearBrokenChapter(provider, ref).catch(() => {})
         this.broken.at = 0
         await this.o.cache.put(key, r.c, ttl)
