@@ -1126,3 +1126,40 @@
 - Sudah ada sebelumnya: hari Premium ditambahkan (tidak tertimpa), redeem dibatasi 8x per menit.
 - PENTING: saklar Premium di Admin > User = permanen. Paket berbayar pakai kode, juga untuk beli sendiri.
 - Urutan pasang: deploy backend + migrasi dulu, baru rilis app. Belum dites build / jalan.
+
+## 1 Jan 2027 — R2 dihapus (user tidak mau R2)
+- Backend: `src/services/r2.ts` dihapus; avatar kembali disimpan di database; variabel `R2_*` dibuang dari `.env.example`.
+- Batas ganti foto 3x sehari (hanya berlaku saat pakai R2) ikut dihapus.
+- App Android tidak diubah (tidak ada kode R2 di app).
+- Foto yang sudah terlanjur diunggah ke R2: jalankan sekali `scripts/pulihkan-avatar.mjs` SEBELUM bucket dihapus. Kalau R2 tidak pernah diisi, abaikan.
+- Status: belum dites build / jalan.
+
+## 1 Jan 2027 — Diskusi: foto pakai CDN, worth it?
+- Saran: foto tetap di database, CDN (mis. Cloudflare proxy gratis) dipasang di depan backend sebagai cache. Tanpa ubah kode.
+- Perlu aturan cache untuk path `*/users/*/avatar` (URL tidak berekstensi gambar).
+- Catatan: foto lama yang dihapus masih bisa ada di cache; purge bila perlu.
+- Status: menunggu keputusan user; belum dipasang.
+
+## 1 Jan 2027 — Diskusi: simpan foto pakai uploader
+- User ingin foto disimpan lewat uploader. Bisa: backend unggah ke uploader, database simpan URL, endpoint avatar redirect (app tidak diubah).
+- Menunggu: nama uploader / dokumentasi API-nya. Kode belum diubah.
+
+## 1 Jan 2027 — Diskusi: uploader bagus dan permanen
+- Saran: Cloudinary (API resmi, paket gratis 25 credit, tanpa kartu kredit). ImgBB tidak disarankan untuk foto user.
+- Tidak ada layanan yang menjamin permanen; simpan cadangan foto.
+- Status: menunggu user setuju dan punya akun Cloudinary; kode belum diubah.
+
+## 1 Jan 2027 — Daftar Cloudinary
+- User sedang daftar akun Cloudinary; di pertanyaan awal disarankan pilih "Integrate Cloudinary with my tech stack".
+- Berikutnya: isi Cloud name, API key, API secret di `.env` backend; pasang kode unggah (belum dikerjakan).
+
+## 1 Jan 2027 — Diskusi: apakah Cloudinary worth it?
+- Saran: untuk foto profil saja belum perlu; database + cache CDN cukup. Worth it bila database hampir penuh, traffic foto membebani server, atau mau unggah gambar lain.
+- Status: menunggu keputusan user.
+
+## 1 Jan 2027 — Penjelasan bandwidth
+- Bandwidth = jumlah data terkirim per periode; foto 300 KB dibuka 1.000 kali = sekitar 300 MB.
+
+## 1 Jan 2027 — Diskusi: paket gratis cukup untuk berapa user?
+- Tidak dibatasi jumlah user app; dibatasi 25 credit. Contoh: 10 GB simpan (~33.000 foto 300 KB) + 10 GB bandwidth (~33.000 kali buka per 30 hari).
+- "3 user" di paket gratis = akun pengelola dashboard.

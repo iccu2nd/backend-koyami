@@ -50,8 +50,10 @@ export const authRoutes: FastifyPluginAsync<{ auth: AuthService; storage?: Stora
     '/users/:id/avatar',
     { schema: { tags: ['auth'], summary: 'Foto profil pengguna', params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } } } }, config: limit(300) },
     async (req, reply) => {
-      const img = await auth.avatarOf((req.params as { id: number }).id)
+      const { id } = req.params as { id: number }
+      const img = await auth.avatarOf(id)
       if (!img) throw new NotFoundError('Belum ada foto profil')
+      if (!img.data.length) throw new NotFoundError('Belum ada foto profil')
       const gif = img.mime === 'image/gif'
       return reply
         .header('content-type', gif ? 'image/gif' : 'image/jpeg')
