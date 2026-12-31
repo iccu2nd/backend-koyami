@@ -17,7 +17,7 @@ export interface CleanReport {
   steps: StepResult[]
 }
 
-type Table = 'series' | 'chapters' | 'series_views' | 'series_genres' | 'chapter_health' | 'announcements' | 'storage_events' | 'xp_events'
+type Table = 'series' | 'chapters' | 'series_views' | 'series_genres' | 'chapter_health' | 'announcements' | 'storage_events' | 'xp_events' | 'direct_messages' | 'download_quota'
 
 const LOCK_ID = 727275
 const DELETE_BATCH = 500
@@ -47,6 +47,16 @@ WHERE s.last_seen_at < now() - make_interval(days => $1::int)
   AND NOT EXISTS (SELECT 1 FROM favorites fv WHERE fv.series_id = s.provider || ':' || s.ref)
 LIMIT $2`
 
+// Chat teman: per percakapan simpan [dmKeep] pesan terbaru; yang lebih lama dihapus hanya bila sudah dibaca dan berumur > 90 hari.
+const TRIM_DM_SQL = `
+DELETE FROM direct_messages WHERE id IN (
+  SELECT id FROM (
+    SELECT id, read, created_at, row_number() OVER (PARTITION BY LEAST(sender, receiver), GREATEST(sender, receiver) ORDER BY id DESC) AS n
+    FROM direct_messages
+  ) t
+  WHERE n > $1::int AND read AND created_at < now() - interval '90 days'
+)`
+
 const chunk = <T>(items: T[], size: number): T[][] => {
   const out: T[][] = []
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size))
@@ -56,7 +66,8 @@ const chunk = <T>(items: T[], size: number): T[][] => {
 export class StorageCleaner {
   constructor(
     private readonly pool: Pool,
-    private readonly limitBytes: number
+    private readonly limitBytes: number,
+    private readonly dmKeep = 0
   ) {}
 
   async run(policy: StoragePolicy, opts: { compact?: boolean } = {}): Promise<CleanReport> {
@@ -84,6 +95,8 @@ export class StorageCleaner {
         this.simpleDelete(client, 'storage_events', "DELETE FROM storage_events WHERE (kind = 'sample' AND created_at < now() - interval '14 days') OR created_at < now() - interval '180 days'")
       )
       await this.attempt(steps, 'xp_events', () => this.simpleDelete(client, 'xp_events', 'DELETE FROM xp_events WHERE day < LEAST(CURRENT_DATE - $1::int, $2::date - 3)', [policy.xpLedgerDays, seasonWindow().startDay]))
+      await this.attempt(steps, 'download_quota', () => this.simpleDelete(client, 'download_quota', "DELETE FROM download_quota WHERE period_start < now() - interval '62 days'"))
+      if (this.dmKeep > 0) await this.attempt(steps, 'direct_messages', () => this.simpleDelete(client, 'direct_messages', TRIM_DM_SQL, [this.dmKeep]))
       await this.attempt(steps, 'cold_chapters', () => this.coldChapters(client, policy))
       await this.attempt(steps, 'stale_series', () => this.staleSeries(client, policy))
       if (opts.compact) await this.attempt(steps, 'reindex', () => this.reindex(client))

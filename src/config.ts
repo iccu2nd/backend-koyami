@@ -37,6 +37,8 @@ export const config = {
   storage: {
     enabled: env.STORAGE_MANAGER !== '0',
     limitBytes: positive(env.STORAGE_LIMIT_MB, 200) * 1_000_000,
+    // Pesan chat teman yang disimpan per percakapan; DM_KEEP=0 mematikan pembersihan.
+    dmKeep: env.DM_KEEP?.trim() === '0' ? 0 : Math.floor(positive(env.DM_KEEP, 500)),
     thresholds: { notice: 0.7, warning: 0.8, high: 0.9, critical: 0.95 },
     sampleTtlMs: 30_000,
     checkEveryMs: min(60),

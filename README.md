@@ -133,3 +133,9 @@ Tiap season berganti (60 hari ≈ 2 bulan, 00.00 WIB), tiga teratas papan XP sea
 Env: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ADMIN_IDS` (id angka, pisah koma). Bot memakai long polling, hanya membalas id di daftar admin. Kirim `/help` untuk daftar perintah. Backup otomatis ke Telegram tiap `TELEGRAM_BACKUP_HOURS` jam (default 12, 0 = mati); backup lama di chat dihapus otomatis.
 
 > **Catatan nama:** "Premium" kini bernama **Koyami Plus** di semua teks yang tampil ke pengguna (migrasi `077` mengganti nama item Shop). Nama teknis (`premium`, `premium_until`, `PREMIUM_REQUIRED`, endpoint) sengaja tidak diubah supaya app lama tetap kompatibel.
+
+## Pembersihan tambahan
+
+- Chat teman: disimpan `DM_KEEP` (default 500) pesan terbaru per percakapan; yang lebih lama dihapus bila sudah dibaca dan berumur > 90 hari. `DM_KEEP=0` mematikannya.
+- Catatan kuota unduhan berumur > 62 hari dihapus.
+- Contoh environment: `.env.example`.

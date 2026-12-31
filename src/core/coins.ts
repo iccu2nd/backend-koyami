@@ -1,9 +1,6 @@
 
 export const MAX_COINS = 1_000_000_000_000
 
-export const COIN_KINDS = ['daily', 'readday', 'chapter', 'streak', 'season', 'purchase', 'admin', 'refund', 'give', 'giveclaim', 'giverefund'] as const
-export type CoinKind = (typeof COIN_KINDS)[number]
-
 export const COIN_REWARDS = {
   daily: 2,
   readday: 4,

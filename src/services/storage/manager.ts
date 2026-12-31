@@ -65,7 +65,7 @@ export class StorageManager implements StorageGuard {
       thresholds: cfg.thresholds,
       sampleTtlMs: cfg.sampleTtlMs
     })
-    this.cleaner = new StorageCleaner(pool, cfg.limitBytes)
+    this.cleaner = new StorageCleaner(pool, cfg.limitBytes, cfg.dmKeep)
     this.backups = new BackupService(pool, cfg.backup)
   }
 
