@@ -17,7 +17,7 @@ export interface CleanReport {
   steps: StepResult[]
 }
 
-type Table = 'series' | 'chapters' | 'series_views' | 'series_genres' | 'chapter_health' | 'announcements' | 'storage_events' | 'xp_events' | 'direct_messages' | 'download_quota'
+type Table = 'series' | 'chapters' | 'series_views' | 'series_genres' | 'chapter_health' | 'announcements' | 'storage_events' | 'xp_events' | 'direct_messages' | 'download_quota' | 'profile_likes'
 
 const LOCK_ID = 727275
 const DELETE_BATCH = 500
@@ -96,6 +96,7 @@ export class StorageCleaner {
       )
       await this.attempt(steps, 'xp_events', () => this.simpleDelete(client, 'xp_events', 'DELETE FROM xp_events WHERE day < LEAST(CURRENT_DATE - $1::int, $2::date - 3)', [policy.xpLedgerDays, seasonWindow().startDay]))
       await this.attempt(steps, 'download_quota', () => this.simpleDelete(client, 'download_quota', "DELETE FROM download_quota WHERE period_start < now() - interval '62 days'"))
+      await this.attempt(steps, 'profile_likes', () => this.simpleDelete(client, 'profile_likes', "DELETE FROM profile_likes WHERE created_at < now() - interval '7 days'"))
       if (this.dmKeep > 0) await this.attempt(steps, 'direct_messages', () => this.simpleDelete(client, 'direct_messages', TRIM_DM_SQL, [this.dmKeep]))
       await this.attempt(steps, 'cold_chapters', () => this.coldChapters(client, policy))
       await this.attempt(steps, 'stale_series', () => this.staleSeries(client, policy))

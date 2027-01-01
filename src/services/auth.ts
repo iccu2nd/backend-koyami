@@ -137,6 +137,8 @@ const toUser = (r: Row, ownerEmails: string[] = []): AuthUser => {
   }
 }
 
+const likedToday = (alias: string) => `(${alias}.created_at AT TIME ZONE 'Asia/Jakarta')::date = (now() AT TIME ZONE 'Asia/Jakarta')::date`
+
 const genderOf = (v: unknown): string => (v === 'male' || v === 'female' ? v : '')
 
 const USER_ROW_TTL_MS = 3_000
@@ -343,8 +345,8 @@ export class AuthService {
       `SELECT u.id, u.username, u.email, u.display_name AS "displayName", u.bio, u.gender, u.xp, u.verified, ${isPremiumSql('u')} AS premium, u.theme, u.frame, u.card, u.member_no AS "memberNo", u.owned_styles AS "ownedStyles", u.verified_hidden, u.hide_pill, u.last_seen_hidden, u.reading_hidden, u.favorites_hidden, u.comments_hidden, u.profile_visibility, u.created_at AS "createdAt",
               CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS "avatarV",
               (SELECT count(*)::int FROM comments c WHERE c.user_id = u.id) AS "commentCount",
-              (SELECT count(*)::int FROM profile_likes l WHERE l.user_id = u.id) AS "likes",
-              EXISTS (SELECT 1 FROM profile_likes l WHERE l.user_id = u.id AND l.liker_id = $2::int) AS "liked",
+              u.likes_count AS "likes",
+              EXISTS (SELECT 1 FROM profile_likes l WHERE l.user_id = u.id AND l.liker_id = $2::int AND ${likedToday('l')}) AS "liked",
               COALESCE((SELECT array_agg(to_char(d.day, 'YYYY-MM-DD') ORDER BY d.day DESC) FROM (SELECT day FROM read_days WHERE user_id = u.id ORDER BY day DESC LIMIT 1000) d), '{}') AS "readDays"
          FROM users u WHERE u.id = $1`,
       [userId, viewerId ?? null]
@@ -389,13 +391,25 @@ export class AuthService {
   async setProfileLike(userId: number, likerId: number, on: boolean): Promise<void> {
     if (userId === likerId) throw new ValidationError('Tidak bisa menyukai profil sendiri')
     if (!on) {
-      await this.pool.query('DELETE FROM profile_likes WHERE user_id = $1 AND liker_id = $2', [userId, likerId])
+      await this.pool.query(
+        `WITH del AS (DELETE FROM profile_likes l WHERE l.user_id = $1 AND l.liker_id = $2 AND ${likedToday('l')} RETURNING 1)
+         UPDATE users SET likes_count = GREATEST(0, likes_count - 1) WHERE id = $1 AND EXISTS (SELECT 1 FROM del)`,
+        [userId, likerId]
+      )
       return
     }
     const { rows } = await this.pool.query('SELECT 1 FROM users WHERE id = $1', [userId])
     if (!rows.length) throw new NotFoundError('Pengguna tidak ditemukan')
     if (!(await this.canView(userId, likerId))) throw new ValidationError('Profil ini tidak bisa disukai')
-    await this.pool.query('INSERT INTO profile_likes (user_id, liker_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [userId, likerId])
+    await this.pool.query(
+      `WITH ins AS (
+         INSERT INTO profile_likes AS l (user_id, liker_id) VALUES ($1, $2)
+         ON CONFLICT (user_id, liker_id) DO UPDATE SET created_at = now() WHERE NOT (${likedToday('l')})
+         RETURNING 1
+       )
+       UPDATE users SET likes_count = likes_count + 1 WHERE id = $1 AND EXISTS (SELECT 1 FROM ins)`,
+      [userId, likerId]
+    )
   }
 
   async deleteAccount(userId: number): Promise<void> {

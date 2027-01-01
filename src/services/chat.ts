@@ -175,10 +175,23 @@ export class ChatService {
   async listFor(userId: number | null): Promise<ChatItem[]> {
     const data = await this.list()
     if (!userId) return data
-    const { rows } = await this.pool.query('SELECT message_id, emoji FROM chat_reactions WHERE user_id = $1', [userId])
-    if (!rows.length) return data
-    const mine = new Map(rows.map(r => [Number(r.message_id), String(r.emoji)]))
-    return data.map(m => (mine.has(m.id) ? { ...m, reactions: (m.reactions ?? []).map(x => ({ ...x, mine: x.emoji === mine.get(m.id) })) } : m))
+    const gvIds = data.flatMap(m => (m.giveaway ? [m.giveaway.id] : []))
+    const [reacted, claimed] = await Promise.all([
+      this.pool.query('SELECT message_id, emoji FROM chat_reactions WHERE user_id = $1', [userId]),
+      gvIds.length ? this.pool.query('SELECT giveaway_id, amount FROM giveaway_claims WHERE user_id = $1 AND giveaway_id = ANY($2::bigint[])', [userId, gvIds]) : { rows: [] }
+    ])
+    if (!reacted.rows.length && !claimed.rows.length) return data
+    const mine = new Map(reacted.rows.map(r => [Number(r.message_id), String(r.emoji)]))
+    const got = new Map<number, number>(claimed.rows.map((r: { giveaway_id: unknown; amount: unknown }) => [Number(r.giveaway_id), Number(r.amount)]))
+    return data.map(m => {
+      const amount = m.giveaway ? got.get(m.giveaway.id) : undefined
+      if (!mine.has(m.id) && amount === undefined) return m
+      return {
+        ...m,
+        reactions: mine.has(m.id) ? (m.reactions ?? []).map(x => ({ ...x, mine: x.emoji === mine.get(m.id) })) : m.reactions,
+        giveaway: amount === undefined ? m.giveaway : { ...m.giveaway!, mine: amount }
+      }
+    })
   }
 
   /** Siapa saja yang bereaksi pada satu pesan. */

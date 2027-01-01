@@ -14,6 +14,7 @@ export interface GiveawayInfo {
   claimed: number
   status: 'open' | 'done' | 'expired'
   expiresAt: number
+  mine?: number | null
 }
 
 export function splitGiveaway(total: number, winners: number, mode: GiveawayMode): number[] {

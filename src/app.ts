@@ -51,7 +51,10 @@ import { TelegramBot } from './services/telegram.js'
 export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
   const docs = opts.docs ?? (process.env.NODE_ENV !== 'production' || process.env.ENABLE_DOCS === '1')
   const app = Fastify({
-    logger: { level: cfg.logLevel },
+    logger: {
+      level: cfg.logLevel,
+      serializers: { req: (req: { method: string; url: string; host?: string; ip?: string }) => ({ method: req.method, url: req.url.replace(/([?&]token=)[^&]*/g, '$1***'), host: req.host, remoteAddress: req.ip }) }
+    },
     trustProxy:
       typeof cfg.trustProxy === 'number'
         ? ((_addr: string, hop: number) => hop < (cfg.trustProxy as number))

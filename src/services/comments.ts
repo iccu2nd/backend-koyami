@@ -13,7 +13,6 @@ interface CommentItem {
   parentId: number | null
   replyTo: string
   likes: number
-  dislikes: number
   myVote: number
   replyCount: number
   sticker: string | null
@@ -30,7 +29,6 @@ const toItem = (r: any, ownerEmails: string[] = []): CommentItem => {
   parentId: r.parent_id == null ? null : Number(r.parent_id),
   replyTo: r.reply_to_name ?? '',
   likes: Number(r.likes ?? 0),
-  dislikes: Number(r.dislikes ?? 0),
   myVote: Number(r.my_vote ?? 0),
   replyCount: Number(r.reply_count ?? 0),
   sticker: r.sticker_url ? String(r.sticker_url) : null,
@@ -42,8 +40,7 @@ const select = (viewer: string) => `SELECT c.id, c.target, c.body, c.sticker_url
                 CASE WHEN u.avatar IS NULL THEN 0 ELSE u.avatar_v END AS avatar_v,
                 COALESCE(NULLIF(ru.display_name, ''), ru.username) AS reply_to_name,
                 (SELECT count(*)::int FROM comment_votes v WHERE v.comment_id = c.id AND v.value = 1) AS likes,
-                (SELECT count(*)::int FROM comment_votes v WHERE v.comment_id = c.id AND v.value = -1) AS dislikes,
-                COALESCE((SELECT v.value FROM comment_votes v WHERE v.comment_id = c.id AND v.user_id = ${viewer}::int), 0)::int AS my_vote,
+                COALESCE((SELECT v.value FROM comment_votes v WHERE v.comment_id = c.id AND v.user_id = ${viewer}::int AND v.value = 1), 0)::int AS my_vote,
                 (SELECT count(*)::int FROM comments r WHERE r.parent_id = c.id) AS reply_count
                 FROM comments c JOIN users u ON u.id = c.user_id LEFT JOIN users ru ON ru.id = c.reply_to_user_id`
 
@@ -56,7 +53,6 @@ const clampLimit = (limit: number) => Math.min(Math.max(Math.floor(limit) || 20,
 
 interface VoteResult {
   likes: number
-  dislikes: number
   myVote: number
 }
 
@@ -156,12 +152,14 @@ export class CommentService {
     if (value !== 1 && value !== -1 && value !== 0) throw new ValidationError('Suara harus 1, -1, atau 0')
     const { rows: cr } = await this.pool.query('SELECT user_id FROM comments WHERE id = $1', [id])
     if (!cr[0]) throw new NotFoundError('Komentar tidak ditemukan')
-    if (value === 0) await this.pool.query('DELETE FROM comment_votes WHERE comment_id = $1 AND user_id = $2', [id, userId])
-    else await this.pool.query('INSERT INTO comment_votes (comment_id, user_id, value) VALUES ($1, $2, $3) ON CONFLICT (comment_id, user_id) DO UPDATE SET value = EXCLUDED.value, created_at = CASE WHEN comment_votes.value <> EXCLUDED.value THEN now() ELSE comment_votes.created_at END', [id, userId, value])
+    // APK lama masih bisa mengirim -1: diperlakukan sebagai batal suara
+    const next = value === 1 ? 1 : 0
+    if (next === 0) await this.pool.query('DELETE FROM comment_votes WHERE comment_id = $1 AND user_id = $2', [id, userId])
+    else await this.pool.query('INSERT INTO comment_votes (comment_id, user_id, value) VALUES ($1, $2, $3) ON CONFLICT (comment_id, user_id) DO UPDATE SET value = EXCLUDED.value, created_at = CASE WHEN comment_votes.value <> EXCLUDED.value THEN now() ELSE comment_votes.created_at END', [id, userId, next])
     const author = Number(cr[0].user_id)
-    if (value === 1 && author !== userId) await this.xp?.award(author, 'liked', `${id}:${userId}`).catch(() => 0)
-    const { rows } = await this.pool.query('SELECT count(*) FILTER (WHERE value = 1)::int AS likes, count(*) FILTER (WHERE value = -1)::int AS dislikes FROM comment_votes WHERE comment_id = $1', [id])
-    return { likes: Number(rows[0]?.likes ?? 0), dislikes: Number(rows[0]?.dislikes ?? 0), myVote: value }
+    if (next === 1 && author !== userId) await this.xp?.award(author, 'liked', `${id}:${userId}`).catch(() => 0)
+    const { rows } = await this.pool.query('SELECT count(*) FILTER (WHERE value = 1)::int AS likes FROM comment_votes WHERE comment_id = $1', [id])
+    return { likes: Number(rows[0]?.likes ?? 0), myVote: next }
   }
 
   async mine(userId: number, limit = 20, before?: number, viewer: number | null = userId): Promise<{ total: number; hasMore: boolean; items: MyCommentItem[] }> {

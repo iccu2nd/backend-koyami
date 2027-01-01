@@ -1163,3 +1163,11 @@
 ## 1 Jan 2027 — Diskusi: paket gratis cukup untuk berapa user?
 - Tidak dibatasi jumlah user app; dibatasi 25 credit. Contoh: 10 GB simpan (~33.000 foto 300 KB) + 10 GB bandwidth (~33.000 kali buka per 30 hari).
 - "3 user" di paket gratis = akun pengelola dashboard.
+
+## 1 Jan 2027 — Giveaway, suka harian, dan celah
+- Bug giveaway: GET /chat tidak mengirim `giveaway.mine`, jadi kartu yang sudah diambil tampil "Buka" lagi. Sekarang dikirim; klaim ulang selalu 409.
+- Giveaway yang sudah selesai/berakhir dan dibuat sebelum hari ini (WIB) dihapus beserta pesan chat-nya.
+- Suka profil: bisa lagi tiap hari (reset 00.00 WIB). Total di `users.likes_count`; baris `profile_likes` lebih dari 7 hari dibersihkan. Migrasi 101.
+- Celah: XP "read" dibatasi 300 chapter per hari (sebelumnya praktis tanpa batas); token WebSocket disamarkan di log.
+- Belum ditangani: hapus akun lalu daftar lagi bisa menukar kode redeem/event dua kali.
+- SQL baru dan migrasi dites di Postgres 16. Tes: 184 lulus, 5 gagal (sama dengan sebelum perubahan). Belum dites jalan penuh.

@@ -5,6 +5,7 @@ import { CHAT_KEEP, cleanChat } from './chat.js'
 import { inTx, postCoins } from './coins.js'
 
 const SWEEP_EVERY_MS = 30_000
+const FINISHED_BEFORE_TODAY = "status <> 'open' AND created_at < date_trunc('day', now() AT TIME ZONE 'Asia/Jakarta') AT TIME ZONE 'Asia/Jakarta'"
 
 export interface GiveawayClaimer {
   userId: number
@@ -62,6 +63,8 @@ export class GiveawayService {
         const g = rows[0]
         if (!g) throw new NotFoundError('Giveaway tidak ditemukan')
         if (Number(g.sender_id) === userId) throw new ValidationError('Kamu tidak bisa mengambil giveaway sendiri')
+        const had = await c.query('SELECT 1 FROM giveaway_claims WHERE giveaway_id = $1 AND user_id = $2', [id, userId])
+        if (had.rows.length) throw new ConflictError('Kamu sudah mengambil giveaway ini')
         if (g.status === 'done') throw new AppError(410, 'GIVEAWAY_EMPTY', 'Yah, sudah habis diambil')
         if (g.status !== 'open' || new Date(g.expires_at).getTime() <= Date.now()) throw new AppError(410, 'GIVEAWAY_ENDED', 'Giveaway sudah berakhir')
         const seq = Number(g.claimed) + 1
@@ -121,6 +124,12 @@ export class GiveawayService {
       }).catch(() => false)
       if (refunded) n++
     }
+    await this.purge()
     return n
+  }
+
+  private async purge(): Promise<void> {
+    await this.pool.query(`DELETE FROM chat_messages WHERE giveaway_id IN (SELECT id FROM giveaways WHERE ${FINISHED_BEFORE_TODAY})`)
+    await this.pool.query(`DELETE FROM giveaways WHERE ${FINISHED_BEFORE_TODAY}`)
   }
 }

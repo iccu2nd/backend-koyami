@@ -100,7 +100,7 @@ export const commentRoutes: FastifyPluginAsync<{ auth: AuthService; comments: Co
     {
       schema: {
         tags: ['comments'],
-        summary: 'Like (1), dislike (-1), atau batalkan (0) — wajib login',
+        summary: 'Like (1) atau batalkan (0) — wajib login',
         params: { type: 'object', properties: { id: { type: 'integer', minimum: 1 } } },
         body: { type: 'object', required: ['value'], properties: { value: { type: 'integer', minimum: -1, maximum: 1 } } }
       },

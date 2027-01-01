@@ -1,6 +1,6 @@
 
 export const XP_RULES = {
-  read: { xp: 40, perDay: 1_000_000 },
+  read: { xp: 40, perDay: 300 },
   comment: { xp: 5, perDay: 10 },
   bookmark: { xp: 3, perDay: 5 },
   daily: { xp: 5, perDay: 1 },

@@ -36,8 +36,7 @@ function fakePool() {
     username: users[c.user_id].username, display_name: users[c.user_id].display_name, xp: users[c.user_id].xp ?? 0, avatar_v: 0,
     reply_to_name: c.reply_to_user_id ? (users[c.reply_to_user_id].display_name || users[c.reply_to_user_id].username) : null,
     likes: votes.filter(v => v.comment_id === c.id && v.value === 1).length,
-    dislikes: votes.filter(v => v.comment_id === c.id && v.value === -1).length,
-    my_vote: votes.find(v => v.comment_id === c.id && v.user_id === viewer)?.value ?? 0,
+    my_vote: votes.find(v => v.comment_id === c.id && v.user_id === viewer && v.value === 1)?.value ?? 0,
     reply_count: rows.filter(r => r.parent_id === c.id).length
   })
   return {
@@ -81,7 +80,7 @@ function fakePool() {
       }
       if (sql.startsWith('SELECT count(*) FILTER')) {
         const vs = votes.filter(v => v.comment_id === p[0])
-        return { rows: [{ likes: vs.filter(v => v.value === 1).length, dislikes: vs.filter(v => v.value === -1).length }] }
+        return { rows: [{ likes: vs.filter(v => v.value === 1).length }] }
       }
       if (sql.startsWith('DELETE FROM comments')) {
         const i = rows.findIndex(c => c.id === p[0] && c.user_id === p[1])
@@ -164,19 +163,19 @@ test('riwayat komentar: hanya milik sendiri (termasuk balasan), terbaru dulu, me
   assert.equal((await svc.mine(1, 1, undefined, null)).items[0].myVote, 0)
 })
 
-test('like/dislike: satu suara per pengguna, bisa ganti & batal, myVote sesuai pemirsa', async () => {
+test('like: satu suara per pengguna, bisa batal, -1 dari APK lama = batal', async () => {
   const pool = fakePool()
   const svc = new CommentService(pool as any)
   const c = await svc.add(1, 's:lumos:seri-1', 'halo')
-  assert.deepEqual(await svc.vote(2, c.id, 1), { likes: 1, dislikes: 0, myVote: 1 })
-  assert.deepEqual(await svc.vote(2, c.id, 1), { likes: 1, dislikes: 0, myVote: 1 })
-  assert.deepEqual(await svc.vote(1, c.id, -1), { likes: 1, dislikes: 1, myVote: -1 })
-  assert.deepEqual(await svc.vote(2, c.id, -1), { likes: 0, dislikes: 2, myVote: -1 })
-  assert.deepEqual(await svc.vote(2, c.id, 0), { likes: 0, dislikes: 1, myVote: 0 })
+  assert.deepEqual(await svc.vote(2, c.id, 1), { likes: 1, myVote: 1 })
+  assert.deepEqual(await svc.vote(2, c.id, 1), { likes: 1, myVote: 1 })
+  assert.deepEqual(await svc.vote(1, c.id, 1), { likes: 2, myVote: 1 })
+  assert.deepEqual(await svc.vote(1, c.id, -1), { likes: 1, myVote: 0 })
+  assert.deepEqual(await svc.vote(2, c.id, 0), { likes: 0, myVote: 0 })
   await svc.vote(2, c.id, 1)
   const asAndi = (await svc.list('s:lumos:seri-1', 20, undefined, 2)).items[0]
   const asAnon = (await svc.list('s:lumos:seri-1', 20)).items[0]
-  assert.deepEqual([asAndi.likes, asAndi.dislikes, asAndi.myVote], [1, 1, 1])
+  assert.deepEqual([asAndi.likes, asAndi.myVote], [1, 1])
   assert.equal(asAnon.myVote, 0)
   await assert.rejects(svc.vote(2, c.id, 5), /Suara/)
   await assert.rejects(svc.vote(2, 999, 1), /tidak ditemukan/)
