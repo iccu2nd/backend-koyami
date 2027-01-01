@@ -200,6 +200,18 @@ export const seriesRoutes: FastifyPluginAsync<{ svc: ScraperService; auth: AuthS
     }
   )
 
+  // Tanpa batas ini satu akun bisa menyembunyikan banyak komik lewat laporan palsu.
+  const reports = new Map<number, { day: number; n: number }>()
+  const allowReport = (userId: number) => {
+    const day = Math.floor((Date.now() + 7 * 3_600_000) / 86_400_000)
+    const cur = reports.get(userId)
+    const n = cur?.day === day ? cur.n : 0
+    if (n >= 10) return false
+    if (reports.size > 10_000) reports.clear()
+    reports.set(userId, { day, n: n + 1 })
+    return true
+  }
+
   app.post<{ Params: { id: string }; Body: { seriesId: string } }>(
     '/chapters/:id/broken',
     {
@@ -212,7 +224,8 @@ export const seriesRoutes: FastifyPluginAsync<{ svc: ScraperService; auth: AuthS
       config: { rateLimit: { max: 60, timeWindow: '1 minute' } }
     },
     async (req, reply) => {
-      await auth.me(req.headers.authorization)
+      const me = await auth.me(req.headers.authorization)
+      if (!allowReport(me.id)) return { data: { ok: true } }
       await svc.markBroken(req.params.id, req.body.seriesId)
       void reply.header('cache-control', 'no-store')
       return { data: { ok: true } }

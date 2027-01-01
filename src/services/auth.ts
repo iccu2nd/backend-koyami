@@ -190,6 +190,7 @@ export class AuthService {
     if (!cfg.jwtSecret) {
       this.log.warn({}, 'JWT_SECRET kosong: memakai secret acak (token hilang saat restart). Isi JWT_SECRET di produksi!')
     }
+    else if (cfg.jwtSecret.length < 32) this.log.warn({}, 'JWT_SECRET terlalu pendek (< 32 karakter): ganti dengan teks acak panjang!')
     this.secret = cfg.jwtSecret || randomBytes(32).toString('hex')
   }
 

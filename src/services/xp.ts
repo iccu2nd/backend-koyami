@@ -31,6 +31,7 @@ const CHAPTER_COIN_SQL = `WITH u AS (SELECT id, coins, ${isPremiumSql()} AS prem
    SELECT a.id, a.amt, a.coins + a.amt, 'chapter', $3::text, 'Membaca chapter' FROM a
    WHERE a.amt > 0 AND a.coins + a.amt <= $4::bigint
      AND EXISTS (SELECT 1 FROM xp_events WHERE user_id = $1::int AND kind = 'read' AND ref = $3::text AND created_at <= now() - ($5::int * interval '1 second'))
+     AND NOT EXISTS (SELECT 1 FROM coin_transactions WHERE user_id = $1::int AND kind = 'chapter' AND created_at > now() - interval '10 seconds')
    ON CONFLICT DO NOTHING RETURNING delta
  )
  UPDATE users SET coins = coins + (SELECT delta FROM ins) WHERE id = $1::int AND EXISTS (SELECT 1 FROM ins) RETURNING (SELECT delta FROM ins) AS gained`
@@ -45,7 +46,9 @@ export class XpService {
 
   constructor(
     private readonly pool: Pool,
-    private readonly ownerEmails: string[] = []
+    private readonly ownerEmails: string[] = [],
+    /** true bila chapter benar-benar ada; mencegah id karangan dipakai memanen XP/Coins. */
+    private readonly chapterExists?: (ref: string) => Promise<boolean>
   ) {}
 
   invalidate(): void {
@@ -120,6 +123,7 @@ export class XpService {
       return { gained, coins }
     }
     if (typeof ref !== 'string' || !REF_RE.test(ref) || !PROVIDER_KEYS.includes(ref.split(':')[0] as ProviderKey)) throw new ValidationError('Referensi tidak valid')
+    if ((kind === 'read' || kind === 'readdone') && this.chapterExists && !(await this.chapterExists(ref))) return { gained: 0, coins: 0 }
     if (kind === 'readdone') return { gained: 0, coins: await this.awardChapterCoins(userId, ref) }
     let coins = 0
     if (kind === 'read' && (await this.markReadDay(userId))) {

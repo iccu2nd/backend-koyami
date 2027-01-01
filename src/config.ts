@@ -27,6 +27,7 @@ export const config = {
     adminIds: (env.TELEGRAM_ADMIN_IDS ?? '').split(',').map((s: string) => Number(s.replace(/["'\s]/g, ''))).filter((n: number) => Number.isInteger(n) && n > 0)
   },
   firebaseServiceAccount: env.FIREBASE_SERVICE_ACCOUNT ?? '',
+  pushLegacyTopic: env.PUSH_LEGACY_TOPIC !== '0',
   auth: {
     jwtSecret: env.JWT_SECRET ?? '',
     tokenTtlSec: 90 * 24 * 3600,

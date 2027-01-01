@@ -7,6 +7,7 @@ import type { Config } from './config.js'
 import { Cache } from './core/cache.js'
 import { AppError, dbErrorStatus } from './core/errors.js'
 import { applySecurityHeaders } from './core/security.js'
+import { parseId } from './core/util.js'
 import { createPool, migrate } from './db/pool.js'
 import { PgStore } from './db/store.js'
 import { createProviders } from './providers/index.js'
@@ -78,7 +79,7 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
   await syncDevAccounts(pool, cfg.auth.devEmails).catch(e => log.warn({ err: (e as Error).message }, 'dev accounts sync failed'))
   const storage = new StorageManager(pool, log, cfg.storage, cfg.serverless)
   const store = new PgStore(pool, storage)
-  const push = new PushService(cfg.firebaseServiceAccount, app.log, store)
+  const push = new PushService(cfg.firebaseServiceAccount, app.log, store, cfg.auth.jwtSecret, cfg.pushLegacyTopic)
   if (push.configured) store.onNewChapters((s, chapters) => push.newChapter(s, chapters))
 
   const redis = new Redis(cfg.redisUrl, {
@@ -158,7 +159,18 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
   const hub = new Hub()
   const friends = new FriendService(pool, push, hub)
   hub.onPresence = (id, online) => void friends.presenceChanged(id, online)
-  const xp = new XpService(pool, cfg.auth.ownerEmails)
+  const xp = new XpService(pool, cfg.auth.ownerEmails, async ref => {
+    try {
+      const { provider, ref: id } = parseId(ref)
+      if (await store.findChapter(provider, id)) return true
+      if (await store.chapterLocal(provider, id)) return true
+      // Tidak tersimpan (mis. sudah dibersihkan storage manager): tanya provider (hasilnya di-cache).
+      const { data } = await svc.chapter(ref)
+      return data.images.length > 0 || !!data.text?.length
+    } catch {
+      return false
+    }
+  })
   const comments = new CommentService(pool, xp, cfg.auth.ownerEmails, push)
   const stickers = new StickerService(pool)
   const chat = new ChatService(pool, cfg.auth.ownerEmails, xp, push, hub)
@@ -218,6 +230,11 @@ export async function createApp(cfg: Config, opts: { docs?: boolean } = {}) {
       await v1.register(downloadRoutes, { auth, quota: new DownloadQuotaService(pool) })
       await v1.register(xpRoutes, { auth, xp })
       await v1.register(coinRoutes, { auth, coins })
+      v1.get('/push/topic', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } }, schema: { tags: ['auth'], summary: 'Topic push pribadi akun ini (wajib login)' } }, async (req, reply) => {
+        const me = await auth.me(req.headers.authorization)
+        void reply.header('cache-control', 'private, no-store')
+        return { data: { topic: push.userTopic(me.id) } }
+      })
       await v1.register(friendRoutes, { auth, friends })
       if (!cfg.serverless) await v1.register(wsRoutes, { auth, hub, friends })
       await v1.register(shopRoutes, { auth, shop })

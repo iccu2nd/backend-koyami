@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import type { FastifyBaseLogger } from 'fastify'
 import type { ChapterSummary } from '../core/types.js'
 
@@ -35,7 +35,31 @@ export class PushService {
   private messaging?: Promise<Messaging | null>
   private cached?: { at: number; v: PushSettings }
 
-  constructor(private readonly raw: string, private readonly log: FastifyBaseLogger, private readonly repo: PushRepo) {}
+  private readonly topicSecret: string
+  constructor(
+    private readonly raw: string,
+    private readonly log: FastifyBaseLogger,
+    private readonly repo: PushRepo,
+    topicSecret = '',
+    /** Selama masa transisi APK lama: kirim juga ke `u_<id>` TANPA isi pesan. */
+    private readonly legacyTopic = true
+  ) {
+    this.topicSecret = topicSecret || randomBytes(32).toString('hex')
+  }
+
+  /** Topic pribadi yang tidak bisa ditebak. Siapa pun yang tahu nama topic FCM bisa berlangganan, jadi namanya harus rahasia. */
+  userTopic(userId: number): string {
+    return `u_${userId}_${createHmac('sha256', this.topicSecret).update(`push:${userId}`).digest('hex').slice(0, 32)}`
+  }
+
+  private async sendUser(m: Messaging, userId: number, msg: { data: Record<string, string>; android: object }): Promise<void> {
+    await m.send({ topic: this.userTopic(userId), ...msg })
+    if (!this.legacyTopic) return
+    const data = { ...msg.data }
+    if ('name' in data) data.name = ''
+    if ('body' in data) data.body = 'Buka Koyami untuk membaca'
+    await m.send({ topic: `u_${userId}`, data, android: msg.android }).catch(() => undefined)
+  }
 
   get configured() {
     return !!this.raw
@@ -95,8 +119,7 @@ export class PushService {
     if (!st.enabled) return false
     const m = await this.init()
     if (!m) return false
-    await m.send({
-      topic: `u_${userId}`,
+    await this.sendUser(m, userId, {
       data: { type: 'toprank', rank: String(rank), weekXp: String(seasonXp), season: String(season) },
       android: { priority: 'high', ttl: 3 * 24 * 3600 * 1000 }
     })
@@ -121,8 +144,7 @@ export class PushService {
     if (!(await this.ready())) return false
     const m = await this.init()
     if (!m) return false
-    await m.send({
-      topic: `u_${userId}`,
+    await this.sendUser(m, userId, {
       data: { type: 'seasonend', season: String(season), rank: String(rank), gap: String(gap), days: String(daysLeft) },
       android: { priority: 'high', ttl: 24 * 3600 * 1000 }
     })
@@ -135,8 +157,7 @@ export class PushService {
     if (!st.enabled) return false
     const m = await this.init()
     if (!m) return false
-    await m.send({
-      topic: `u_${userId}`,
+    await this.sendUser(m, userId, {
       data: { type: 'chatreply', name: fromName.slice(0, 40), body: body.replace(/\s+/g, ' ').slice(0, 120), msgId: String(msgId) },
       android: { priority: 'high', ttl: 3600 * 1000 }
     })
@@ -149,8 +170,7 @@ export class PushService {
     if (!st.enabled) return false
     const m = await this.init()
     if (!m) return false
-    await m.send({
-      topic: `u_${userId}`,
+    await this.sendUser(m, userId, {
       data: { type: 'chatmention', name: fromName.slice(0, 40), body: body.replace(/\s+/g, ' ').slice(0, 120), msgId: String(msgId) },
       android: { priority: 'high', ttl: 3600 * 1000 }
     })
@@ -175,8 +195,7 @@ export class PushService {
     if (!st.enabled) return false
     const m = await this.init()
     if (!m) return false
-    await m.send({
-      topic: `u_${userId}`,
+    await this.sendUser(m, userId, {
       data: { type: 'commentreply', name: fromName.slice(0, 40), body: body.replace(/\s+/g, ' ').slice(0, 120), target, commentId: String(commentId) },
       android: { priority: 'high', ttl: 24 * 3600 * 1000 }
     })
@@ -189,8 +208,7 @@ export class PushService {
     if (!st.enabled) return false
     const m = await this.init()
     if (!m) return false
-    await m.send({
-      topic: `u_${userId}`,
+    await this.sendUser(m, userId, {
       data: { type: 'friendreq', name: fromName.slice(0, 40), fromId: String(fromId) },
       android: { priority: 'high', ttl: 3 * 24 * 3600 * 1000 }
     })
@@ -203,8 +221,7 @@ export class PushService {
     if (!st.enabled) return false
     const m = await this.init()
     if (!m) return false
-    await m.send({
-      topic: `u_${userId}`,
+    await this.sendUser(m, userId, {
       data: { type: 'dm', fromId: String(fromId), name: fromName.slice(0, 40), body: body.replace(/\s+/g, ' ').slice(0, 120), msgId: String(msgId) },
       android: { priority: 'high', ttl: 3600 * 1000 }
     })
